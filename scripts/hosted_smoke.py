@@ -14,8 +14,8 @@ from scripts.smoke import HOST, MODULE, Smoke, version_code
 
 MODULE_LABEL = "抖音视频保存"
 AGREEMENTS = ("服务协议", "隐私政策", "个人信息保护", "基础服务数据处理规则")
-CONSENT_BUTTONS = ("同意并继续", "同意并进入", "同意并使用", "同意并开始使用", "我同意", "同意")
-BASIC_MODE = ("基本功能模式", "进入基本功能模式", "仅使用基本功能")
+CONSENT_BUTTONS = ("同意并继续", "同意并关闭", "同意并进入", "同意并使用", "同意并开始使用", "我同意", "同意")
+BASIC_MODE = ("基本功能模式", "进入基本功能模式", "不同意但仅使用基本功能模式", "仅使用基本功能")
 
 
 class HostedSmoke(Smoke):
@@ -23,6 +23,7 @@ class HostedSmoke(Smoke):
         super().__init__(args, SimpleNamespace(serial=serial, aid=aid))
         self.probe = probe
         self.reopen_detail = False
+        self.network_retries = 0
         self.manager = manager
         manager.MODULE = MODULE
         manager.MODULE_LABEL = MODULE_LABEL
@@ -123,7 +124,14 @@ class HostedSmoke(Smoke):
 
             self.wait_for(settle, 35, "Douyin onboarding on the disposable test device")
             self.stage = "native baseline"
-        super().video_menu(aid, name)
+        try:
+            super().video_menu(aid, name)
+        except RuntimeError as error:
+            if str(error) != "Timed out waiting for native save menu" or "network_error" not in failure_signals(self):
+                raise
+            self.network_retries += 1
+            print(f"Retrying the original video detail once after an in-app network error ({name}).", flush=True)
+            super().video_menu(aid, name)
 
 
 def onboarding_action(root, consent_allowed):
@@ -148,6 +156,37 @@ def failure_signals(smoke):
     }.items() if any(marker in text for marker in strings)]
 
 
+def network_status(smoke):
+    if not smoke.safe_device:
+        return {}
+    result = {}
+    try:
+        output = smoke.shell("env", "CLASSPATH=/data/local/tmp/runtime-network.jar",
+                             "app_process", "/system/bin", "RuntimeNetworkProbe", timeout=38)
+        result["android_https"] = dict(re.findall(
+            r"(?m)^(android_connectivity|douyin_web|douyin_api_host)=([a-z0-9_]+)$", output
+        ))
+    except (OSError, subprocess.SubprocessError):
+        result["android_https"] = {"probe": "unavailable"}
+    try:
+        connectivity = smoke.shell("dumpsys", "connectivity", timeout=8)
+        result["active_default"] = bool(re.search(r"Active default network:\s*\d+", connectivity))
+        result["validated_transports"] = sorted(set(re.findall(
+            r"Transports: (WIFI|ETHERNET|CELLULAR)[^\n]*\bVALIDATED\b", connectivity
+        )))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        logs = smoke.call("logcat", "-d", "-t", "1200", timeout=10).decode(errors="replace")
+        markers = ("ERR_NAME_NOT_RESOLVED", "ERR_CONNECTION_TIMED_OUT", "ERR_CONNECTION_RESET",
+                   "ERR_INTERNET_DISCONNECTED", "ERR_ADDRESS_UNREACHABLE", "ERR_SSL_PROTOCOL_ERROR",
+                   "UnknownHostException", "SSLHandshakeException", "SocketTimeoutException")
+        result["android_error_markers"] = [token for token in markers if token in logs]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return result
+
+
 def prepare_manager(probe, impad, directory, sdk):
     manager = directory / "manager.apk"
     manager.write_bytes(subprocess.check_output(
@@ -162,6 +201,12 @@ def prepare_manager(probe, impad, directory, sdk):
     subprocess.run([sdk / "build-tools/37.0.0/d8", "--min-api", "28", "--lib", android,
                     "--output", ui, directory / "UiHierarchy.class"], check=True, timeout=60)
     probe.adb(["push", str(ui), "/data/local/tmp/ui-hierarchy.jar"], "install-ui-hierarchy")
+    subprocess.run(["javac", "--release", "17", "-d", directory, "scripts/RuntimeNetworkProbe.java"],
+                   check=True, timeout=60)
+    network = directory / "runtime-network.jar"
+    subprocess.run([sdk / "build-tools/37.0.0/d8", "--min-api", "28", "--lib", android,
+                    "--output", network, directory / "RuntimeNetworkProbe.class"], check=True, timeout=60)
+    probe.adb(["push", str(network), "/data/local/tmp/runtime-network.jar"], "install-network-probe")
 
 
 def main():
@@ -206,7 +251,9 @@ def main():
         status.write_text(json.dumps({"result": "failed", "stage": stage,
                                       "reason": reason[:400], "versionCode": int(args.version),
                                       "signals": failure_signals(smoke) if smoke else [],
-                                      "onboardingActions": smoke.report.get("onboardingActionCount", 0) if smoke else 0}) + "\n")
+                                      "onboardingActions": smoke.report.get("onboardingActionCount", 0) if smoke else 0,
+                                      "networkRetries": smoke.network_retries if smoke else 0,
+                                      "network": network_status(smoke) if smoke else {}}) + "\n")
         sys.exit(f"Runtime validation failed at {stage}: {reason[:400]}")
     finally:
         try:
