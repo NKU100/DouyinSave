@@ -50,16 +50,11 @@ jobs:
         with:
           name: douyinsave-debug
           path: module
-      - name: Verify the runner target
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(adb -s emulator-5588 emu avd name | tr -d '\r' | head -n1)" = DouyinApi37
-          test "$(adb -s emulator-5588 shell getprop sys.boot_completed | tr -d '\r')" = 1
       - name: Test both supported versions
         shell: bash
         run: |
           set -eu
+          : "${DOUYINSAVE_SMOKE_FIXTURE:?Set the path to the runner fixture JSON}"
           : "${DOUYIN_SMOKE_410101_APK:?Set the path to the verified Douyin 41.1.0 APK}"
           : "${DOUYIN_SMOKE_410301_APK:?Set the path to the verified Douyin 41.3.0 APK}"
           out="smoke-evidence/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -70,13 +65,8 @@ jobs:
             else
               apk="$DOUYIN_SMOKE_410301_APK"
             fi
-            mkdir -p "$out"
-            if ! adb -s emulator-5588 install --no-incremental -r -d "$apk" > "$out/install-$version.txt" 2>&1; then
-              cat "$out/install-$version.txt"
-              result=1
-              continue
-            fi
-            python3 scripts/smoke.py --version "$version" --module module/app-debug.apk \
+            python3 scripts/smoke.py --fixture "$DOUYINSAVE_SMOKE_FIXTURE" \
+              --version "$version" --host-apk "$apk" --module module/app-debug.apk \
               --output "$out/$version" || result=1
           done
           exit "$result"

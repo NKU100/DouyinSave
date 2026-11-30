@@ -2,6 +2,7 @@
 """Check the original save menu and the resulting album file on a dedicated AVD."""
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -19,18 +20,57 @@ MODULE = "io.github.nku100.douyinsave"
 SAVE = "保存至相册"
 MATCH_LOG = "Matched native save action"
 STORAGE = "/sdcard/Movies/Douyin"
-AVD = "DouyinApi37"
+
+
+@dataclass(frozen=True)
+class Fixture:
+    serial: str
+    avd: str
+    size: tuple[int, int]
+    aid: str
+    modules_tab: str
+    module_card: tuple[int, int]
+    enable_switch: tuple[int, int]
+
+    @classmethod
+    def load(cls, path):
+        data = json.loads(path.read_text())
+        serial = data["serial"]
+        aid = data["aid"]
+        if not isinstance(serial, str) or not re.fullmatch(r"emulator-\d+", serial):
+            raise ValueError("Fixture serial must identify an Android emulator")
+        if not isinstance(aid, str) or not re.fullmatch(r"[0-9]{1,24}", aid):
+            raise ValueError("Fixture aid must be a numeric string")
+        avd = data["avd"]
+        if not isinstance(avd, str) or not avd.strip():
+            raise ValueError("Fixture avd name is required")
+
+        def pair(value, label):
+            if (not isinstance(value, list) or len(value) != 2
+                    or any(type(part) is not int or part <= 0 for part in value)):
+                raise ValueError(f"Fixture {label} must be a pair of positive integers")
+            return tuple(value)
+
+        size = pair(data["size"], "size")
+        manager = data["manager"]
+        tab = manager["modulesTab"]
+        if not isinstance(tab, str) or not tab.strip():
+            raise ValueError("Fixture manager.modulesTab is required")
+        card = pair(manager["moduleCard"], "manager.moduleCard")
+        switch = pair(manager["enableSwitch"], "manager.enableSwitch")
+        if any(x >= size[0] or y >= size[1] for x, y in (card, switch)):
+            raise ValueError("Manager tap coordinates must be inside the fixture screen")
+        return cls(serial, avd, size, aid, tab, card, switch)
 
 
 class Smoke:
     def __init__(self, args):
-        if not re.fullmatch(r"emulator-\d+", args.serial):
-            raise ValueError("The smoke test requires a local emulator")
-        self.adb = [args.adb, "-s", args.serial]
+        self.fixture = Fixture.load(args.fixture)
+        self.adb = [args.adb, "-s", self.fixture.serial]
         self.output = args.output
         self.output.mkdir(parents=True, exist_ok=False)
         self.stage = "environment"
-        self.report = {"result": "failed", "serial": args.serial, "aid": args.aid}
+        self.report = {"result": "failed"}
         self.safe_device = False
         self.xml_path = f"/data/local/tmp/douyinsave-smoke-{time.time_ns()}.xml"
 
@@ -115,16 +155,16 @@ class Smoke:
         if current != enabled:
             self.shell("am", "force-stop", MANAGER)
             self.shell("am", "start", "-n", f"{MANAGER}/.ui.activity.MainActivity")
-            root, node, _ = self.wait_node("Modules")
+            root, node, _ = self.wait_node(self.fixture.modules_tab)
             self.click(root, node)
             time.sleep(1.4)
             self.screenshot(f"manager-before-{'on' if enabled else 'off'}")
-            # The dedicated fixture has one module card and a fixed manager layout.
-            self.shell("input", "tap", "450", "678")
+            # Manager cards are not exposed by every LSPosed accessibility tree.
+            self.shell("input", "tap", *map(str, self.fixture.module_card))
             time.sleep(1.4)
             if MANAGER not in self.shell("dumpsys window | grep mCurrentFocus"):
                 raise RuntimeError("LSPosed Manager lost focus")
-            self.shell("input", "tap", "935", "532")
+            self.shell("input", "tap", *map(str, self.fixture.enable_switch))
 
         def verified():
             state, actual_scope = self.scoped_state()
@@ -198,16 +238,25 @@ class Smoke:
         if result.returncode:
             raise RuntimeError(f"Could not install candidate module: {output.strip()}")
 
-    def run(self, args):
-        if not args.aid.isascii() or not args.aid.isdigit():
-            raise ValueError("Video ID must be numeric")
-        if self.call("emu", "avd", "name").decode().splitlines()[0].strip() != AVD:
-            raise RuntimeError(f"Select the dedicated {AVD} AVD")
+    def verify_device(self):
+        name = self.call("emu", "avd", "name").decode().splitlines()[0].strip()
+        if name != self.fixture.avd:
+            raise RuntimeError("Selected emulator does not match the fixture AVD")
         self.safe_device = True
         if self.shell("getprop", "sys.boot_completed") != "1":
             raise RuntimeError("Finish booting the AVD")
-        if self.shell("id", "-u") != "0" or not self.shell("wm", "size").endswith("1080x2340"):
-            raise RuntimeError("The dedicated fixture requires adb root and 1080x2340")
+        sizes = re.findall(r"(\d+)x(\d+)", self.shell("wm", "size"))
+        if not sizes or tuple(map(int, sizes[-1])) != self.fixture.size:
+            raise RuntimeError("Emulator screen size does not match the fixture")
+        if self.shell("id", "-u") != "0":
+            raise RuntimeError("The dedicated fixture requires adb root")
+    def run(self, args):
+        self.verify_device()
+        if args.host_apk is not None:
+            output = self.call("install", "--no-incremental", "-r", "-d",
+                               str(args.host_apk.resolve(strict=True)), timeout=180)
+            (self.output / "host-install.log").write_bytes(output)
+        aid = self.fixture.aid
         version = re.search(r"versionCode=(\d+)", self.shell("dumpsys", "package", HOST))
         if not version or version.group(1) != args.version:
             raise RuntimeError(f"Install Douyin versionCode {args.version} on the AVD")
@@ -220,7 +269,7 @@ class Smoke:
 
         self.stage = "native baseline"
         self.module_state(False)
-        self.video_menu(args.aid, "native")
+        self.video_menu(aid, "native")
         time.sleep(10)
         self.screenshot("native-result")
         if self.files() - before:
@@ -232,8 +281,8 @@ class Smoke:
         self.stage = "module save"
         self.module_state(True)
         old_logs = set(self.tags().splitlines())
-        self.video_menu(args.aid, "module")
-        expected = re.compile(rf"{STORAGE}/Douyin_{args.aid}_\d+\.mp4")
+        self.video_menu(aid, "module")
+        expected = re.compile(rf"{STORAGE}/Douyin_{aid}_\d+\.mp4")
 
         def result():
             new = self.files() - before
@@ -245,7 +294,7 @@ class Smoke:
             logs = [line for line in self.tags().splitlines() if line not in old_logs]
             name = Path(path).name
             if (any(MATCH_LOG in line for line in logs)
-                    and any(f"Saved video {args.aid} " in line and name in line for line in logs)):
+                    and any(f"Saved video {aid} " in line and name in line for line in logs)):
                 return path
             return None
 
@@ -292,13 +341,16 @@ class Smoke:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
-    parser.add_argument("--serial", default="emulator-5588")
+    parser.add_argument("--fixture", required=True, type=Path)
     parser.add_argument("--module", required=True, type=Path)
+    parser.add_argument("--host-apk", type=Path)
     parser.add_argument("--version", required=True, choices=("410101", "410301"))
-    parser.add_argument("--aid", default="7708352447291776474")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    smoke = Smoke(args)
+    try:
+        smoke = Smoke(args)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        parser.error(f"Invalid smoke configuration: {error}")
     try:
         smoke.run(args)
     except Exception as error:
