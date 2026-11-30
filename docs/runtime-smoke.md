@@ -34,6 +34,6 @@ python3 scripts/smoke.py --fixture "$DOUYINSAVE_SMOKE_FIXTURE" \
 
 发现新版本时，工作流在本次构建里临时启用候选版本，然后对旧样本做回归。回归通过后，共用的运行验证工作流使用同一份模块产物，以及 SHA-256 一致的候选抖音 APK，执行原生保存全链路。要手动重跑已支持版本的运行验证，可在 **Check Douyin compatibility** 勾选 `verify_runtime`。
 
-准备好带 `douyinsave-avd` 标签的专用 runner 后，将仓库变量 `DOUYINSAVE_AVD_ENABLED` 设为 `true`。runner 环境需要提供 `DOUYINSAVE_SMOKE_FIXTURE` 和 `DOUYINSAVE_SMOKE_EVIDENCE_DIR` 的绝对路径，并在 `ANDROID_HOME` 下安装 Android Build Tools 37.0.0。配置、APK、截图与视频均留在运行机器上。
+云端使用 GitHub 托管的 ARM64 runner，复用 ImPad 固定提交的 ReDroid、Magisk 和 LSPosed 启动代码，以及 Manager 的 UI 自动化。每次验证新建一次性 Android 环境，无需注册专用 runner。仓库 Secret `DOUYINSAVE_SMOKE_AID` 提供公开测试视频。默认使用基本功能模式，只有经授权并设置 `DOUYINSAVE_CI_CONSENT=true` 才在该测试环境同意首次启动协议。验证全程不登录。详细日志、截图和视频保存在运行环境中，公开产物只包含运行结论及诊断阶段。
 
 新版通过运行验证后，`douyinsave-verified-<versionCode>` 产物提供一份同时更新支持列表和固定回归样本的补丁。维护者可从当前 `main` 应用补丁并提交。

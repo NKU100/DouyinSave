@@ -76,6 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DOUYINSAVE_SMOKE_AID: ${{ secrets.DOUYINSAVE_SMOKE_AID }}
+          DOUYINSAVE_CI_CONSENT: ${{ vars.DOUYINSAVE_CI_CONSENT }}
         run: |
           python3 -m scripts.hosted_smoke --impad impad-runtime --version "$VERSION" \
             --host-apk build/runtime/douyin.apk --module build/runtime/app-debug.apk \

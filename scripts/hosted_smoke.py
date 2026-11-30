@@ -13,6 +13,9 @@ from xml.etree import ElementTree
 from scripts.smoke import HOST, MODULE, Smoke, version_code
 
 MODULE_LABEL = "抖音视频保存"
+AGREEMENTS = ("服务协议", "隐私政策", "个人信息保护", "基础服务数据处理规则")
+CONSENT_BUTTONS = ("同意并继续", "同意")
+BASIC_MODE = ("基本功能模式", "进入基本功能模式", "仅使用基本功能")
 
 
 class HostedSmoke(Smoke):
@@ -81,17 +84,37 @@ class HostedSmoke(Smoke):
 
             def settle():
                 root, _ = self.nodes()
-                texts = " ".join(node.get("text", "") for node in root.iter("node"))
-                for label in ("同意并继续", "同意"):
-                    options = self.find(root, label)
-                    if options and ("服务协议" in texts or "隐私政策" in texts):
-                        self.click(root, options[0])
-                        return False
+                label = onboarding_action(root, os.environ.get("DOUYINSAVE_CI_CONSENT") == "true")
+                if label:
+                    self.click(root, self.find(root, label)[0])
+                    return False
                 focus = self.shell("dumpsys window | grep mCurrentFocus")
-                return HOST in focus and not any(self.find(root, label) for label in ("同意", "同意并继续"))
+                return HOST in focus and not any(self.find(root, label) for label in CONSENT_BUTTONS)
 
             self.wait_for(settle, 35, "Douyin onboarding on the disposable test device")
         super().video_menu(aid, name)
+
+
+def onboarding_action(root, consent_allowed):
+    texts = " ".join(node.get("text", "") for node in root.iter("node"))
+    if not any(marker in texts for marker in AGREEMENTS):
+        return None
+    choices = (*CONSENT_BUTTONS, *BASIC_MODE) if consent_allowed else BASIC_MODE
+    return next((label for label in choices if Smoke.find(root, label)), None)
+
+
+def failure_signals(smoke):
+    if not smoke.safe_device:
+        return []
+    try:
+        root, _ = smoke.nodes()
+        text = " ".join(node.get("text", "") for node in root.iter("node"))
+    except (OSError, ElementTree.ParseError, subprocess.SubprocessError):
+        return []
+    return [name for name, strings in {
+        "agreement": AGREEMENTS, "network_error": ("网络错误", "网络异常", "加载失败"),
+        "login_screen": ("登录发现更多精彩", "请输入手机号"),
+    }.items() if any(marker in text for marker in strings)]
 
 
 def prepare_manager(probe, impad, directory, sdk):
@@ -150,7 +173,8 @@ def main():
             smoke.report.update(stage=stage, error=str(error))
         reason = str(error).replace(aid, "[sample]")
         status.write_text(json.dumps({"result": "failed", "stage": stage,
-                                      "reason": reason[:400], "versionCode": int(args.version)}) + "\n")
+                                      "reason": reason[:400], "versionCode": int(args.version),
+                                      "signals": failure_signals(smoke) if smoke else []}) + "\n")
         sys.exit(f"Runtime validation failed at {stage}: {reason[:400]}")
     finally:
         try:
