@@ -1,13 +1,10 @@
 {
   "schemaVersion": 1,
   "label": "抖音适配",
-  "message": "41.3.0 · 运行验证未通过",
-  "color": "red",
-  "runNumber": 13,
+  "message": "已取消",
+  "color": "lightgrey",
+  "runNumber": 14,
   "runAttempt": 1,
-  "runId": 46436645859,
-  "sha": "c6973563fba59c0d50e6085e9304c2ba5a276a02",
-  "versionName": "41.3.0",
-  "versionCode": 410301,
-  "candidateSha256": "d8078c639268b7f1be56bb42a603fc504708b1261da9cf1a1dbff493465d485f"
+  "runId": 46438688446,
+  "sha": "9fd5a59a1f9e967abf600c14c02da988a78a3c89"
 }
