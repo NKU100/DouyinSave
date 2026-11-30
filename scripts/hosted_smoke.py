@@ -14,7 +14,7 @@ from scripts.smoke import HOST, MODULE, Smoke, version_code
 
 MODULE_LABEL = "抖音视频保存"
 AGREEMENTS = ("服务协议", "隐私政策", "个人信息保护", "基础服务数据处理规则")
-CONSENT_BUTTONS = ("同意并继续", "同意")
+CONSENT_BUTTONS = ("同意并继续", "同意并进入", "同意并使用", "同意并开始使用", "我同意", "同意")
 BASIC_MODE = ("基本功能模式", "进入基本功能模式", "仅使用基本功能")
 
 
@@ -22,6 +22,7 @@ class HostedSmoke(Smoke):
     def __init__(self, args, probe, manager, serial, aid):
         super().__init__(args, SimpleNamespace(serial=serial, aid=aid))
         self.probe = probe
+        self.reopen_detail = False
         self.manager = manager
         manager.MODULE = MODULE
         manager.MODULE_LABEL = MODULE_LABEL
@@ -78,6 +79,27 @@ class HostedSmoke(Smoke):
             raise RuntimeError("Fresh hosted device did not start with the module disabled")
         self.report[f"moduleEnabled{'On' if enabled else 'Off'}"] = enabled
 
+    def handle_onboarding(self, root):
+        label = onboarding_action(root, os.environ.get("DOUYINSAVE_CI_CONSENT") == "true")
+        if not label:
+            return False
+        self.click(root, self.find(root, label)[0])
+        self.report["onboardingActionCount"] = self.report.get("onboardingActionCount", 0) + 1
+        return True
+
+    def detail_ready(self, aid):
+        root, _ = self.nodes()
+        if self.handle_onboarding(root):
+            self.reopen_detail = True
+            return False
+        if super().detail_ready(aid):
+            self.reopen_detail = False
+            return True
+        if self.reopen_detail and not any(self.find(root, label) for label in CONSENT_BUTTONS):
+            self.launch_detail(aid)
+            self.reopen_detail = False
+        return False
+
     def video_menu(self, aid, name):
         if name == "native":
             self.stage = "onboarding"
@@ -94,9 +116,7 @@ class HostedSmoke(Smoke):
 
             def settle():
                 root, _ = self.nodes()
-                label = onboarding_action(root, os.environ.get("DOUYINSAVE_CI_CONSENT") == "true")
-                if label:
-                    self.click(root, self.find(root, label)[0])
+                if self.handle_onboarding(root):
                     return False
                 focus = self.shell("dumpsys window | grep mCurrentFocus")
                 return HOST in focus and not any(self.find(root, label) for label in CONSENT_BUTTONS)
@@ -185,7 +205,8 @@ def main():
         reason = str(error).replace(aid, "[sample]")
         status.write_text(json.dumps({"result": "failed", "stage": stage,
                                       "reason": reason[:400], "versionCode": int(args.version),
-                                      "signals": failure_signals(smoke) if smoke else []}) + "\n")
+                                      "signals": failure_signals(smoke) if smoke else [],
+                                      "onboardingActions": smoke.report.get("onboardingActionCount", 0) if smoke else 0}) + "\n")
         sys.exit(f"Runtime validation failed at {stage}: {reason[:400]}")
     finally:
         try:

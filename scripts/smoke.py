@@ -181,13 +181,19 @@ class Smoke:
     def tags(self):
         return self.call("logcat", "-d", "-s", "DouyinSave").decode(errors="replace")
 
-    def video_menu(self, aid, name):
-        self.shell("am", "force-stop", HOST)
+    def launch_detail(self, aid):
         self.shell("am", "start", "-a", "android.intent.action.VIEW", "-d",
                    f"snssdk1128://aweme/detail/{aid}", "-p", HOST)
-        self.wait_for(lambda: f"{HOST}.detail.ui.DetailActivity" in self.shell(
+
+    def detail_ready(self, aid):
+        return f"{HOST}.detail.ui.DetailActivity" in self.shell(
             "dumpsys window | grep mCurrentFocus"
-        ), 90, "Douyin video detail")
+        )
+
+    def video_menu(self, aid, name):
+        self.shell("am", "force-stop", HOST)
+        self.launch_detail(aid)
+        self.wait_for(lambda: self.detail_ready(aid), 90, "Douyin video detail")
         time.sleep(6)
 
         sizes = re.findall(r"(\d+)x(\d+)", self.shell("wm", "size"))
