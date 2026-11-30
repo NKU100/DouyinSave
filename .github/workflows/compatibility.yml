@@ -39,6 +39,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
       - uses: android-actions/setup-android@v4
       - run: sdkmanager 'platforms;android-37.2' "build-tools;$BUILD_TOOLS_VERSION"
       - name: Find and verify the Douyin APK

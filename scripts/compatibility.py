@@ -4,16 +4,19 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
-from http.client import IncompleteRead
+from http.client import HTTPSConnection, IncompleteRead
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import time
-from urllib.parse import parse_qs, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 PACKAGE = "com.ss.android.ugc.aweme"
 STORE = f"https://sj.qq.com/appdetail/{PACKAGE}"
@@ -33,9 +36,58 @@ class NoRedirect(HTTPRedirectHandler):
         raise ValueError(f"Unexpected HTTP redirect from {urlsplit(request.full_url).hostname}")
 
 
-def get(url, *, method="GET", headers=None):
-    request = Request(url, method=method, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity", **(headers or {})})
-    return build_opener(NoRedirect()).open(request, timeout=30)
+class EdgeConnection(HTTPSConnection):
+    def __init__(self, host, *, edge, **kwargs):
+        super().__init__(host, **kwargs)
+        self.edge = edge
+
+    def connect(self):
+        sock = socket.create_connection((self.edge, self.port), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except Exception:
+            sock.close()
+            raise
+
+
+class EdgeHandler(HTTPSHandler):
+    def __init__(self, edge):
+        super().__init__(context=ssl.create_default_context())
+        self.edge = edge
+
+    def https_open(self, request):
+        def connect(host, **kwargs):
+            return EdgeConnection(host, edge=self.edge, **kwargs)
+        return self.do_open(connect, request, context=self._context)
+
+
+def get(url, *, method="GET", headers=None, edge=None):
+    request = Request(url, method=method,
+                      headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity", **(headers or {})})
+    handlers = [NoRedirect()]
+    if edge:
+        if urlsplit(url).hostname != CDN:
+            raise ValueError("Edge fallback is only allowed for the Tencent APK CDN")
+        handlers.extend([ProxyHandler({}), EdgeHandler(edge)])
+    return build_opener(*handlers).open(request, timeout=30)
+
+
+def mainland_edges():
+    # Ask for mainland CDN routes while keeping TLS verification on the original hostname.
+    def lookup(subnet):
+        query = urlencode({"name": CDN, "type": "A", "edns_client_subnet": subnet})
+        try:
+            with get(f"https://dns.google/resolve?{query}") as response:
+                answers = json.load(response).get("Answer", [])
+            addresses = [IPv4Address(answer["data"]) for answer in answers if answer.get("type") == 1]
+            return [str(address) for address in addresses if address.is_global][:2]
+        except (OSError, ValueError, KeyError) as error:
+            print(f"CDN edge lookup failed: {error}", file=sys.stderr)
+            return []
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        groups = executor.map(lookup, ("183.60.0.0/16", "202.96.0.0/16"))
+        return list(dict.fromkeys(edge for group in groups for edge in group))
 
 
 def validate_url(url):
@@ -64,7 +116,7 @@ def discover(page):
     return candidates.pop()
 
 
-def download_chunk(url, offset, size):
+def download_chunk(url, offset, size, edge=None):
     end = min(offset + CHUNK, size) - 1
     length = end - offset + 1
     content_range = f"bytes {offset}-{end}/{size}"
@@ -73,7 +125,7 @@ def download_chunk(url, offset, size):
     range_url = f"{url}{separator}range={offset}-{end}"
     for attempt in range(3):
         try:
-            with get(range_url, headers={"Range": f"bytes={offset}-{end}"}) as response:
+            with get(range_url, headers={"Range": f"bytes={offset}-{end}"}, edge=edge) as response:
                 actual = response.headers.get("Content-Range")
                 if response.status != 206 or actual != content_range:
                     raise ValueError(f"CDN did not return the requested range {content_range}. "
@@ -88,8 +140,9 @@ def download_chunk(url, offset, size):
             time.sleep(attempt + 1)
 
 
-def download_stream(url, destination, size):
-    with get(url) as response, destination.open("wb") as output:
+def download_stream(url, destination, size, edge):
+    separator = "&" if "?" in url else "?"
+    with get(f"{url}{separator}full=1", edge=edge) as response, destination.open("wb") as output:
         if response.status != 200:
             raise ValueError(f"CDN returned HTTP {response.status} for the full APK")
         while block := response.read(1024 * 1024):
@@ -97,14 +150,14 @@ def download_stream(url, destination, size):
                 raise ValueError("Full APK exceeds the advertised download size")
             output.write(block)
         if output.tell() != size:
-            raise ValueError("Full APK is shorter than the advertised download size")
+            raise ValueError(f"Full APK returned {output.tell()} bytes, expected {size}")
 
 
-def download_ranges(url, destination, size):
+def download_ranges(url, destination, size, edge):
     with ThreadPoolExecutor(max_workers=WORKERS) as executor, destination.open("wb") as output:
         for start in range(0, size, WORKERS * CHUNK):
             offsets = range(start, min(start + WORKERS * CHUNK, size), CHUNK)
-            for block in executor.map(lambda offset: download_chunk(url, offset, size), offsets):
+            for block in executor.map(lambda offset: download_chunk(url, offset, size, edge), offsets):
                 output.write(block)
             print(f"Downloaded {output.tell() // (1024 * 1024)} / {size // (1024 * 1024)} MiB", flush=True)
 
@@ -119,11 +172,23 @@ def download(url, destination):
     temporary = destination.with_suffix(".part")
     try:
         try:
-            download_ranges(url, temporary, size)
+            download_ranges(url, temporary, size, None)
         except (OSError, ValueError, IncompleteRead) as error:
             print(f"Ranged download failed. Trying the complete APK stream. {error}",
                   file=sys.stderr, flush=True)
-            download_stream(url, temporary, size)
+            try:
+                download_stream(url, temporary, size, None)
+            except (OSError, ValueError, IncompleteRead) as stream_error:
+                print(f"Default CDN route failed: {stream_error}", file=sys.stderr, flush=True)
+                for edge in mainland_edges():
+                    try:
+                        print(f"Trying Tencent CDN edge {edge}", flush=True)
+                        download_ranges(url, temporary, size, edge)
+                        break
+                    except (OSError, ValueError, IncompleteRead) as edge_error:
+                        print(f"CDN edge {edge} failed: {edge_error}", file=sys.stderr, flush=True)
+                else:
+                    raise ValueError("No Tencent CDN route returned the complete APK") from stream_error
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
