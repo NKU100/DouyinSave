@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "label": "构建",
+  "message": "通过",
+  "color": "brightgreen",
+  "runNumber": 7,
+  "runAttempt": 1,
+  "runId": 46423749478,
+  "sha": "5460a2fa352d534fb23427ca374b273aecff6049"
+}
