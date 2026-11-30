@@ -190,6 +190,13 @@ class Smoke:
             "dumpsys window | grep mCurrentFocus"
         )
 
+    def reveal_save_menu(self, root, width, height, x, y):
+        if any(self.find(root, label) for label in ("清屏播放", "添加至稍后再看", "缓存视频")):
+            self.shell("input", "swipe", str(width // 2), str(height * 89 // 100),
+                       str(width // 2), str(height * 62 // 100), "440")
+        else:
+            self.shell("input", "swipe", x, y, x, y, "1050")
+
     def video_menu(self, aid, name):
         self.shell("am", "force-stop", HOST)
         self.launch_detail(aid)
@@ -209,11 +216,7 @@ class Smoke:
             matches = self.find(root, SAVE)
             if matches:
                 return root, matches[0], data
-            if any(self.find(root, label) for label in ("清屏播放", "添加至稍后再看", "缓存视频")):
-                self.shell("input", "swipe", str(width // 2), str(height * 89 // 100),
-                           str(width // 2), str(height * 62 // 100), "440")
-            else:
-                self.shell("input", "swipe", x, y, x, y, "1050")
+            self.reveal_save_menu(root, width, height, x, y)
             return None
 
         root, node, data = self.wait_for(open_menu, 40, "native save menu")

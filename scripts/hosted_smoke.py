@@ -10,12 +10,15 @@ import sys
 from types import SimpleNamespace
 from xml.etree import ElementTree
 
-from scripts.smoke import HOST, MODULE, Smoke, version_code
+from scripts.smoke import HOST, MODULE, SAVE, Smoke, version_code
 
 MODULE_LABEL = "抖音视频保存"
 AGREEMENTS = ("服务协议", "隐私政策", "个人信息保护", "基础服务数据处理规则")
 CONSENT_BUTTONS = ("同意并继续", "同意并关闭", "同意并进入", "同意并使用", "同意并开始使用", "我同意", "同意")
 BASIC_MODE = ("基本功能模式", "进入基本功能模式", "不同意但仅使用基本功能模式", "仅使用基本功能")
+ACTIONS = (SAVE, "分享", "分享给朋友", "复制链接", "清屏播放", "添加至稍后再看",
+           "缓存视频", "重试", "加载中", "暂时无法播放", "登录", "不感兴趣", "退出基本功能模式")
+HOST_ACTIVITY = re.compile(rf"{re.escape(HOST)}/([A-Za-z0-9_.$]+)")
 
 
 class HostedSmoke(Smoke):
@@ -24,6 +27,8 @@ class HostedSmoke(Smoke):
         self.probe = probe
         self.reopen_detail = False
         self.network_retries = 0
+        self.menu_attempts = 0
+        self.menu_snapshots = []
         self.manager = manager
         manager.MODULE = MODULE
         manager.MODULE_LABEL = MODULE_LABEL
@@ -101,6 +106,18 @@ class HostedSmoke(Smoke):
             self.reopen_detail = False
         return False
 
+    def reveal_save_menu(self, root, width, height, x, y):
+        self.menu_attempts += 1
+        labels = visible_actions(root)
+        if len(self.menu_snapshots) < 12 and (not self.menu_snapshots or self.menu_snapshots[-1] != labels):
+            self.menu_snapshots.append(labels)
+        if self.menu_attempts in (3, 7) and "分享" in labels:
+            targets = share_buttons(root)
+            if len(targets) == 1:
+                self.click(root, targets[0])
+                return
+        super().reveal_save_menu(root, width, height, x, y)
+
     def video_menu(self, aid, name):
         if name == "native":
             self.stage = "onboarding"
@@ -124,6 +141,7 @@ class HostedSmoke(Smoke):
 
             self.wait_for(settle, 35, "Douyin onboarding on the disposable test device")
             self.stage = "native baseline"
+        self.menu_attempts = 0
         try:
             super().video_menu(aid, name)
         except RuntimeError as error:
@@ -131,7 +149,45 @@ class HostedSmoke(Smoke):
                 raise
             self.network_retries += 1
             print(f"Retrying the original video detail once after an in-app network error ({name}).", flush=True)
+            self.menu_attempts = 0
             super().video_menu(aid, name)
+
+
+def labels_of(node):
+    return tuple(node.get(key, "").strip() for key in ("text", "content-desc"))
+
+
+def share_buttons(root):
+    return [
+        node for node in root.iter("node")
+        if node.get("package") == HOST and node.get("clickable") == "true"
+        and node.get("enabled") == "true" and node.get("visible-to-user") != "false"
+        and any(re.fullmatch(r"分享(?:[ ：，,0-9.万亿]+)?", label) for label in labels_of(node))
+    ]
+
+
+def visible_actions(root):
+    texts = {label for node in root.iter("node") if node.get("package") == HOST for label in labels_of(node)}
+    labels = {label for label in ACTIONS if label in texts}
+    if share_buttons(root):
+        labels.add("分享")
+    return sorted(labels)
+
+
+def ui_status(smoke):
+    if not smoke.safe_device:
+        return {}
+    status = {"menu_observations": smoke.menu_snapshots, "menu_attempts": smoke.menu_attempts}
+    try:
+        focus = smoke.shell("dumpsys window | grep mCurrentFocus", timeout=8)
+        activity = HOST_ACTIVITY.search(focus)
+        status["activity"] = activity.group(1) if activity else "outside_douyin"
+        root, _ = smoke.nodes()
+        status["app_nodes"] = sum(node.get("package") == HOST for node in root.iter("node"))
+        status["visible_actions"] = visible_actions(root)
+    except (OSError, ElementTree.ParseError, subprocess.SubprocessError):
+        pass
+    return status
 
 
 def onboarding_action(root, consent_allowed):
@@ -253,7 +309,8 @@ def main():
                                       "signals": failure_signals(smoke) if smoke else [],
                                       "onboardingActions": smoke.report.get("onboardingActionCount", 0) if smoke else 0,
                                       "networkRetries": smoke.network_retries if smoke else 0,
-                                      "network": network_status(smoke) if smoke else {}}) + "\n")
+                                      "network": network_status(smoke) if smoke else {},
+                                      "ui": ui_status(smoke) if smoke else {}}) + "\n")
         sys.exit(f"Runtime validation failed at {stage}: {reason[:400]}")
     finally:
         try:
