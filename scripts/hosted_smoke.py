@@ -16,7 +16,10 @@ MODULE_LABEL = "抖音视频保存"
 AGREEMENTS = ("服务协议", "隐私政策", "个人信息保护", "基础服务数据处理规则")
 CONSENT_BUTTONS = ("同意并继续", "同意并关闭", "同意并进入", "同意并使用", "同意并开始使用", "我同意", "同意")
 BASIC_MODE = ("基本功能模式", "进入基本功能模式", "不同意但仅使用基本功能模式", "仅使用基本功能")
-ACTIONS = (SAVE, "分享", "分享给朋友", "复制链接", "清屏播放", "添加至稍后再看",
+SHARE_SAVE = "保存本地"
+SHARE_HEADERS = ("分享给", "分享给朋友")
+SHARE_ACTIONS = (SHARE_SAVE, "转发到日常", "分享链接", "复制链接", "建群分享", "身边的人", "帮上热门", "生成图片")
+ACTIONS = (SAVE, "分享", *SHARE_HEADERS, *SHARE_ACTIONS, "清屏播放", "添加至稍后再看",
            "缓存视频", "重试", "加载中", "暂时无法播放", "登录", "不感兴趣", "退出基本功能模式")
 SHARE_DESCRIPTION = re.compile(r"分享(?:[ ：，,0-9.万亿]+)?(?:[ ，,]*按钮)?")
 PERMISSION_CONTROLLER = "com.android.permissioncontroller"
@@ -31,6 +34,7 @@ class HostedSmoke(Smoke):
         self.network_retries = 0
         self.menu_attempts = 0
         self.share_panel_attempted = False
+        self.share_swipes = 0
         self.share_panel_requested = False
         self.menu_snapshots = []
         self.detail_launches = []
@@ -128,11 +132,44 @@ class HostedSmoke(Smoke):
             self.reopen_detail = False
         return False
 
+    def save_menu_entry(self, root):
+        baseline_entry = self.report.get("saveEntries", {}).get("native")
+        if baseline_entry != SHARE_SAVE:
+            for node in self.find(root, SAVE):
+                if node.get("package") == HOST and node_visible(node):
+                    return node
+        if baseline_entry == SAVE:
+            return None
+        row = share_action_row(root)
+        if row is None:
+            return None
+        left, _, right, _ = bounds(row)
+        targets = []
+        for node in self.find(row, SHARE_SAVE):
+            if node.get("package") != HOST or not node_visible(node):
+                continue
+            x1, y1, x2, y2 = bounds(node)
+            visible_width = max(0, min(right, x2) - max(left, x1))
+            if node.get("clickable") == "true" and node.get("enabled") == "true" and y2 > y1:
+                if visible_width * 10 >= right - left:
+                    targets.append(node)
+        return targets[0] if len(targets) == 1 else None
+
     def reveal_save_menu(self, root, width, height, x, y):
         self.menu_attempts += 1
         labels = visible_actions(root)
         if len(self.menu_snapshots) < 12 and (not self.menu_snapshots or self.menu_snapshots[-1] != labels):
             self.menu_snapshots.append(labels)
+        if any(label in labels for label in SHARE_HEADERS):
+            row = share_action_row(root)
+            if row is not None and self.share_swipes < 4:
+                left, top, right, bottom = bounds(row)
+                span = right - left
+                middle_y = (top + bottom) // 2
+                self.shell("input", "swipe", str(right - span // 10), str(middle_y),
+                           str(left + span // 7), str(middle_y), "470")
+                self.share_swipes += 1
+            return
         long_press_menu = any(label in labels for label in ("清屏播放", "添加至稍后再看", "缓存视频"))
         if self.menu_attempts == 3 and long_press_menu:
             self.share_panel_requested = True
@@ -147,10 +184,6 @@ class HostedSmoke(Smoke):
                 return
             if self.share_panel_requested and self.menu_attempts < 8:
                 return
-        if self.share_panel_attempted and any(label in labels for label in ("分享给朋友", "复制链接")):
-            self.shell("input", "swipe", str(width // 2), str(height * 90 // 100),
-                       str(width // 2), str(height * 62 // 100), "450")
-            return
         super().reveal_save_menu(root, width, height, x, y)
 
     def open_home(self):
@@ -172,14 +205,15 @@ class HostedSmoke(Smoke):
 
     def video_menu(self, aid, name):
         self.stage = f"{name} app startup"
+        self.menu_attempts = 0
+        self.share_panel_attempted = False
+        self.share_panel_requested = False
+        self.share_swipes = 0
         if name != "native":
             # Start a new process after enabling the LSPosed module.
             self.shell("am", "force-stop", HOST)
         self.open_home()
         self.stage = "native baseline" if name == "native" else "module save"
-        self.menu_attempts = 0
-        self.share_panel_attempted = False
-        self.share_panel_requested = False
         try:
             super().video_menu(aid, name, restart_app=False)
         except RuntimeError as error:
@@ -190,6 +224,7 @@ class HostedSmoke(Smoke):
             self.menu_attempts = 0
             self.share_panel_attempted = False
             self.share_panel_requested = False
+            self.share_swipes = 0
             super().video_menu(aid, name, restart_app=False)
 
 
@@ -199,6 +234,29 @@ def labels_of(node):
 
 def node_visible(node):
     return all(node.get(attr) != "false" for attr in ("visible", "visible-to-user"))
+
+
+def bounds(node):
+    match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds", ""))
+    return tuple(map(int, match.groups())) if match else (0, 0, 0, 0)
+
+
+def share_action_row(root):
+    if not any(node.get("package") == HOST and node_visible(node)
+               and any(label in SHARE_HEADERS for label in labels_of(node)) for node in root.iter("node")):
+        return None
+    rows = []
+    for row in root.iter("node"):
+        if (row.get("package") != HOST or not node_visible(row)
+                or row.get("class") != "androidx.recyclerview.widget.RecyclerView"):
+            continue
+        left, top, right, bottom = bounds(row)
+        if right - left <= bottom - top or bottom <= top:
+            continue
+        if any(node.get("package") == HOST and node_visible(node)
+               and any(label in SHARE_ACTIONS for label in labels_of(node)) for node in row.iter("node")):
+            rows.append(row)
+    return rows[0] if len(rows) == 1 else None
 
 
 def notification_denial(root):
@@ -237,17 +295,19 @@ def visible_actions(root):
     return sorted(labels)
 
 
+def app_exit_reasons(exits):
+    return re.findall(rf"(?m)\bprocess={re.escape(HOST)} reason=\d+ \(([^\n]+?)\) subreason=", exits)[:5]
+
+
 def ui_status(smoke):
     if not smoke.safe_device:
         return {}
     status = {"menu_observations": smoke.menu_snapshots, "menu_attempts": smoke.menu_attempts,
               "detail_launches": smoke.detail_launches,
-              "share_panel_clicked": smoke.share_panel_attempted}
+              "share_panel_clicked": smoke.share_panel_attempted, "share_swipes": smoke.share_swipes}
     try:
         exited = smoke.shell("dumpsys", "activity", "exit-info", HOST, timeout=10)
-        status["exit_reasons"] = re.findall(
-            r"(?m)\breason=\d+\s+\(([A-Z_ ]+)\)", exited
-        )[:5]
+        status["exit_reasons"] = app_exit_reasons(exited)
         status["live_process"] = bool(smoke.shell("pidof", HOST, timeout=8))
     except (OSError, subprocess.SubprocessError):
         status["live_process"] = False
@@ -370,7 +430,10 @@ def main():
         args.output = args.output / "save"
         smoke = HostedSmoke(args, probe, manager, SERIAL, aid)
         smoke.run(args)
-        status.write_text(json.dumps({"result": "passed", "versionCode": int(args.version)}) + "\n")
+        status.write_text(json.dumps({"result": "passed", "versionCode": int(args.version),
+                                      "saveEntries": smoke.report["saveEntries"],
+                                      "nativeBaseline": smoke.report["nativeBaseline"],
+                                      "duration": smoke.report["duration"]}) + "\n")
         print(f"Runtime save and video decoding passed for Douyin {args.version}.")
     except Exception as error:
         stage = smoke.stage if smoke else stage + " / " + probe.report["stage"]
@@ -383,6 +446,7 @@ def main():
                                       "onboardingActions": smoke.report.get("onboardingActionCount", 0) if smoke else 0,
                                       "networkRetries": smoke.network_retries if smoke else 0,
                                       "notificationsDenied": bool(smoke and smoke.report.get("notificationsDenied")),
+                                      "saveEntries": smoke.report.get("saveEntries", {}) if smoke else {},
                                       "network": network_status(smoke) if smoke else {},
                                       "ui": ui_status(smoke) if smoke else {}}) + "\n")
         sys.exit(f"Runtime validation failed at {stage}: {reason[:400]}")

@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock
 from xml.etree import ElementTree
 
 from scripts.hosted_smoke import onboarding_action
@@ -60,3 +61,41 @@ class NotificationPermissionTest(unittest.TestCase):
         self.assertIs(notification_denial(root), root[1])
         root[0].set("text", "Allow Douyin to take pictures and record video?")
         self.assertIsNone(notification_denial(root))
+
+
+class NativeShareMenuTest(unittest.TestCase):
+    def test_scrolls_the_share_actions_until_the_save_button_is_visible(self):
+        from scripts.hosted_smoke import HostedSmoke
+
+        root = ElementTree.fromstring('''<hierarchy>
+            <node package="com.ss.android.ugc.aweme" text="分享给" visible="true"/>
+            <node package="com.ss.android.ugc.aweme" class="androidx.recyclerview.widget.RecyclerView"
+                  bounds="[0,923][720,1143]" visible="true">
+                <node package="com.ss.android.ugc.aweme" content-desc="分享链接" visible="true"/>
+                <node package="com.ss.android.ugc.aweme" content-desc="保存本地"
+                      visible="true" clickable="true" enabled="true" bounds="[709,948][720,1118]"/>
+            </node>
+        </hierarchy>''')
+        smoke = HostedSmoke(Mock(output=Mock()), Mock(), Mock(), "unused", "123")
+        smoke.shell = Mock()
+        self.assertIsNone(smoke.save_menu_entry(root))
+        smoke.reveal_save_menu(root, 720, 1280, "316", "716")
+        smoke.shell.assert_called_once_with("input", "swipe", "648", "1033", "102", "1033", "470")
+
+        button = root[1][1]
+        button.set("bounds", "[247,948][389,1118]")
+        self.assertIs(smoke.save_menu_entry(root), button)
+
+        root.remove(root[0])
+        self.assertIsNone(smoke.save_menu_entry(root))
+
+
+class CrashEvidenceTest(unittest.TestCase):
+    def test_retains_native_and_java_exit_reasons(self):
+        from scripts.hosted_smoke import app_exit_reasons
+
+        exits = """
+            process=com.ss.android.ugc.aweme reason=5 (APP CRASH(NATIVE)) subreason=0 (UNKNOWN) status=6
+            process=com.ss.android.ugc.aweme reason=10 (USER REQUESTED) subreason=21 (FORCE STOP) status=0
+        """
+        self.assertEqual(app_exit_reasons(exits), ["APP CRASH(NATIVE)", "USER REQUESTED"])

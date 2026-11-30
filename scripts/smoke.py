@@ -197,6 +197,9 @@ class Smoke:
         else:
             self.shell("input", "swipe", x, y, x, y, "1050")
 
+    def save_menu_entry(self, root):
+        return next(iter(self.find(root, SAVE)), None)
+
     def video_menu(self, aid, name, *, restart_app=True):
         if restart_app:
             self.shell("am", "force-stop", HOST)
@@ -214,9 +217,9 @@ class Smoke:
 
         def open_menu():
             root, data = self.nodes()
-            matches = self.find(root, SAVE)
-            if matches:
-                return root, matches[0], data
+            entry = self.save_menu_entry(root)
+            if entry is not None:
+                return root, entry, data
             self.reveal_save_menu(root, width, height, x, y)
             return None
 
@@ -224,6 +227,7 @@ class Smoke:
         (self.output / f"{name}-menu.xml").write_bytes(data)
         self.screenshot(f"{name}-menu")
         self.click(root, node)
+        self.report.setdefault("saveEntries", {})[name] = node.get("text") or node.get("content-desc")
 
     def install_module(self, apk):
         apk = apk.resolve(strict=True)
