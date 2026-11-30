@@ -28,6 +28,8 @@ class HostedSmoke(Smoke):
         self.reopen_detail = False
         self.network_retries = 0
         self.menu_attempts = 0
+        self.share_panel_attempted = False
+        self.share_panel_requested = False
         self.menu_snapshots = []
         self.detail_launches = []
         self.manager = manager
@@ -124,11 +126,24 @@ class HostedSmoke(Smoke):
         labels = visible_actions(root)
         if len(self.menu_snapshots) < 12 and (not self.menu_snapshots or self.menu_snapshots[-1] != labels):
             self.menu_snapshots.append(labels)
-        if self.menu_attempts in (3, 7) and "分享" in labels:
+        long_press_menu = any(label in labels for label in ("清屏播放", "添加至稍后再看", "缓存视频"))
+        if self.menu_attempts == 3 and long_press_menu:
+            self.share_panel_requested = True
+            self.shell("input", "keyevent", "KEYCODE_BACK")
+            return
+        if self.menu_attempts >= 3 and not self.share_panel_attempted and not long_press_menu:
             targets = share_buttons(root)
             if len(targets) == 1:
                 self.click(root, targets[0])
+                self.share_panel_attempted = True
+                self.share_panel_requested = False
                 return
+            if self.share_panel_requested and self.menu_attempts < 8:
+                return
+        if self.share_panel_attempted and any(label in labels for label in ("分享给朋友", "复制链接")):
+            self.shell("input", "swipe", str(width // 2), str(height * 90 // 100),
+                       str(width // 2), str(height * 62 // 100), "450")
+            return
         super().reveal_save_menu(root, width, height, x, y)
 
     def video_menu(self, aid, name):
@@ -155,6 +170,8 @@ class HostedSmoke(Smoke):
             self.wait_for(settle, 35, "Douyin onboarding on the disposable test device")
             self.stage = "native baseline"
         self.menu_attempts = 0
+        self.share_panel_attempted = False
+        self.share_panel_requested = False
         try:
             super().video_menu(aid, name)
         except RuntimeError as error:
@@ -163,6 +180,8 @@ class HostedSmoke(Smoke):
             self.network_retries += 1
             print(f"Retrying the original video detail once after an in-app network error ({name}).", flush=True)
             self.menu_attempts = 0
+            self.share_panel_attempted = False
+            self.share_panel_requested = False
             super().video_menu(aid, name, restart_app=False)
 
 
@@ -171,12 +190,18 @@ def labels_of(node):
 
 
 def share_buttons(root):
-    return [
-        node for node in root.iter("node")
-        if node.get("package") == HOST and node.get("clickable") == "true"
-        and node.get("enabled") == "true" and node.get("visible-to-user") != "false"
-        and any(re.fullmatch(r"分享(?:[ ：，,0-9.万亿]+)?", label) for label in labels_of(node))
-    ]
+    parents = {child: parent for parent in root.iter() for child in parent}
+    targets = set()
+    for node in root.iter("node"):
+        if node.get("package") != HOST or node.get("visible-to-user") == "false":
+            continue
+        if not any(re.fullmatch(r"分享(?:[ ：，,0-9.万亿]+)?", label) for label in labels_of(node)):
+            continue
+        while node.get("clickable") != "true" and node in parents:
+            node = parents[node]
+        if node.get("package") == HOST and node.get("clickable") == "true" and node.get("enabled") == "true":
+            targets.add(node)
+    return list(targets)
 
 
 def visible_actions(root):
@@ -191,7 +216,8 @@ def ui_status(smoke):
     if not smoke.safe_device:
         return {}
     status = {"menu_observations": smoke.menu_snapshots, "menu_attempts": smoke.menu_attempts,
-              "detail_launches": smoke.detail_launches}
+              "detail_launches": smoke.detail_launches,
+              "share_panel_clicked": smoke.share_panel_attempted}
     try:
         exited = smoke.shell("dumpsys", "activity", "exit-info", HOST, timeout=10)
         status["exit_reasons"] = re.findall(
