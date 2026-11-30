@@ -34,7 +34,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def get(url, *, method="GET", headers=None):
-    request = Request(url, method=method, headers={"User-Agent": USER_AGENT, **(headers or {})})
+    request = Request(url, method=method, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity", **(headers or {})})
     return build_opener(NoRedirect()).open(request, timeout=30)
 
 
@@ -68,11 +68,16 @@ def download_chunk(url, offset, size):
     end = min(offset + CHUNK, size) - 1
     length = end - offset + 1
     content_range = f"bytes {offset}-{end}/{size}"
+    separator = "&" if "?" in url else "?"
+    # Some CDN edges cache ranges without varying on the Range header.
+    range_url = f"{url}{separator}range={offset}-{end}"
     for attempt in range(3):
         try:
-            with get(url, headers={"Range": f"bytes={offset}-{end}"}) as response:
-                if response.status != 206 or response.headers.get("Content-Range") != content_range:
-                    raise ValueError(f"CDN did not return the requested range {content_range}")
+            with get(range_url, headers={"Range": f"bytes={offset}-{end}"}) as response:
+                actual = response.headers.get("Content-Range")
+                if response.status != 206 or actual != content_range:
+                    raise ValueError(f"CDN did not return the requested range {content_range}. "
+                                     f"Received HTTP {response.status}, Content-Range {actual!r}")
                 data = response.read(length + 1)
                 if len(data) != length:
                     raise ValueError(f"CDN returned an incomplete range {content_range}")
@@ -81,6 +86,27 @@ def download_chunk(url, offset, size):
             if attempt == 2:
                 raise
             time.sleep(attempt + 1)
+
+
+def download_stream(url, destination, size):
+    with get(url) as response, destination.open("wb") as output:
+        if response.status != 200:
+            raise ValueError(f"CDN returned HTTP {response.status} for the full APK")
+        while block := response.read(1024 * 1024):
+            if output.tell() + len(block) > size:
+                raise ValueError("Full APK exceeds the advertised download size")
+            output.write(block)
+        if output.tell() != size:
+            raise ValueError("Full APK is shorter than the advertised download size")
+
+
+def download_ranges(url, destination, size):
+    with ThreadPoolExecutor(max_workers=WORKERS) as executor, destination.open("wb") as output:
+        for start in range(0, size, WORKERS * CHUNK):
+            offsets = range(start, min(start + WORKERS * CHUNK, size), CHUNK)
+            for block in executor.map(lambda offset: download_chunk(url, offset, size), offsets):
+                output.write(block)
+            print(f"Downloaded {output.tell() // (1024 * 1024)} / {size // (1024 * 1024)} MiB", flush=True)
 
 
 def download(url, destination):
@@ -92,12 +118,12 @@ def download(url, destination):
 
     temporary = destination.with_suffix(".part")
     try:
-        with ThreadPoolExecutor(max_workers=WORKERS) as executor, temporary.open("wb") as output:
-            for start in range(0, size, WORKERS * CHUNK):
-                offsets = range(start, min(start + WORKERS * CHUNK, size), CHUNK)
-                for block in executor.map(lambda offset: download_chunk(url, offset, size), offsets):
-                    output.write(block)
-                print(f"Downloaded {output.tell() // (1024 * 1024)} / {size // (1024 * 1024)} MiB", flush=True)
+        try:
+            download_ranges(url, temporary, size)
+        except (OSError, ValueError, IncompleteRead) as error:
+            print(f"Ranged download failed. Trying the complete APK stream. {error}",
+                  file=sys.stderr, flush=True)
+            download_stream(url, temporary, size)
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
