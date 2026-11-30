@@ -195,7 +195,7 @@ def ui_status(smoke):
     try:
         exited = smoke.shell("dumpsys", "activity", "exit-info", HOST, timeout=10)
         status["exit_reasons"] = re.findall(
-            r"(?m)\breason=\d+\s+\(([A-Z_]+)\)", exited
+            r"(?m)\breason=\d+\s+\(([A-Z_ ]+)\)", exited
         )[:5]
         status["live_process"] = bool(smoke.shell("pidof", HOST, timeout=8))
     except (OSError, subprocess.SubprocessError):
