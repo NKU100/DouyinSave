@@ -2,6 +2,7 @@
 """Check the original save menu and the resulting album file on a dedicated AVD."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -174,6 +175,29 @@ class Smoke:
         self.screenshot(f"{name}-menu")
         self.click(root, node)
 
+    def install_module(self, apk):
+        apk = apk.resolve(strict=True)
+        expected = hashlib.sha256(apk.read_bytes()).hexdigest()
+        package = subprocess.run(self.adb + ["shell", "pm", "path", MODULE],
+                                 capture_output=True, text=True, timeout=10)
+        if package.returncode == 0 and package.stdout.startswith("package:"):
+            installed = package.stdout.strip().removeprefix("package:")
+            remote_hash = self.shell("sha256sum", installed).split()
+            if remote_hash and remote_hash[0] == expected:
+                return
+
+        command = self.adb + ["install", "--no-incremental", "-r", str(apk)]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        output = result.stdout + result.stderr
+        if result.returncode and "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output:
+            # Hosted build jobs use different debug keys. Only replace our fixture module.
+            self.call("uninstall", MODULE)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+            output += result.stdout + result.stderr
+        (self.output / "module-install.log").write_text(output)
+        if result.returncode:
+            raise RuntimeError(f"Could not install candidate module: {output.strip()}")
+
     def run(self, args):
         if not args.aid.isascii() or not args.aid.isdigit():
             raise ValueError("Video ID must be numeric")
@@ -188,7 +212,7 @@ class Smoke:
         if not version or version.group(1) != args.version:
             raise RuntimeError(f"Install Douyin versionCode {args.version} on the AVD")
         self.report["versionCode"] = int(args.version)
-        self.call("install", "--no-incremental", "-r", str(args.module.resolve()), timeout=120)
+        self.install_module(args.module)
         self.wait_for(lambda: self.shell("pm", "path", MODULE).startswith("package:"),
                       10, "module installation")
         before = self.files()
