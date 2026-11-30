@@ -1,12 +1,21 @@
 # 抖音视频保存
 
-[![构建](https://github.com/NKU100/DouyinSave/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/NKU100/DouyinSave/actions/workflows/build.yml)
-[![自动适配检查](https://github.com/NKU100/DouyinSave/actions/workflows/compatibility.yml/badge.svg?branch=main)](https://github.com/NKU100/DouyinSave/actions/workflows/compatibility.yml)
+[![构建](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FNKU100%2FDouyinSave%2Fbuild-badge-data%2Fbuild.json)](https://github.com/NKU100/DouyinSave/actions/workflows/build.yml) [![抖音适配](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FNKU100%2FDouyinSave%2Fcompatibility-badge-data%2Fdouyin.json)](https://github.com/NKU100/DouyinSave/actions/workflows/compatibility.yml)
 
-启用模块后，在抖音播放普通视频时长按画面，点击「保存至相册」。视频会保存到系统相册的 `Movies/Douyin`。原生选项为灰色时也可以点击，结果以保存提示为准。文件使用抖音提供的播放资源，保留作者已加进画面里的文字和标识。
+适配徽章显示最近一次适配流程检测到的抖音版本和验证结果。绿色表示该候选通过了运行验证。当前模块的支持范围见[已验证版本列表](compatibility/versions.json)。
 
-适配抖音 Android 41.1.0（410101）和 41.3.0（410301），需 Android 10 或以上，以及支持 API 102 的 LSPosed。安装 APK 后只为抖音启用本模块，再彻底退出并重新打开抖音。
+这是一个 LSPosed 模块，使用抖音自带的「保存至相册」按钮保存普通视频。保存的文件使用抖音播放资源，保留作者加在画面里的文字和标识。
 
-Hook 入口通过 APK 的方法签名、下载动作字符串及作品字段定位。适配范围由[已验证的版本列表](compatibility/versions.json)控制。适配检查徽章反映最近一次工作流状态，候选版本的设备验证结果见对应运行记录。
+## 安装
 
-开发者可参阅[运行时冒烟说明](docs/runtime-smoke.md)和[第三方组件声明](THIRD_PARTY_NOTICES.md)。
+设备需运行 Android 10 或更高版本，已 Root，并安装支持 API 102 的 LSPosed。调试 APK 可在[构建记录](https://github.com/NKU100/DouyinSave/actions/workflows/build.yml)的产物中获取。
+
+1. 安装模块 APK。
+2. 在 LSPosed 启用模块，并勾选抖音作用域。
+3. 强行停止抖音，再重新打开。
+
+## 使用
+
+播放普通视频时长按画面，点「保存至相册」。原生选项为灰色时也可以点，结果以保存提示为准。保存成功后可在系统相册查看视频，文件位于 `Movies/Douyin`。
+
+开发与验证见[运行时冒烟说明](docs/runtime-smoke.md)，依赖许可证见[第三方组件声明](THIRD_PARTY_NOTICES.md)。

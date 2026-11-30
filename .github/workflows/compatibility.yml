@@ -55,6 +55,13 @@ jobs:
           python3 scripts/compatibility.py inspect "${source[@]}" \
             --apk build/compatibility/douyin.apk --report build/compatibility/candidate.json \
             --build-tools "$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+      - name: Record signed APK metadata for the badge
+        uses: actions/upload-artifact@v7
+        with:
+          name: douyinsave-badge-${{ github.run_attempt }}
+          path: build/compatibility/candidate.json
+          if-no-files-found: error
+          retention-days: 7
       - run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable KVM
         run: sudo chmod 666 /dev/kvm

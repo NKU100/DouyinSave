@@ -26,7 +26,7 @@ jobs:
           cache: gradle
       - uses: android-actions/setup-android@v4
       - run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
-      - run: python3 -m unittest scripts.test_compatibility
+      - run: python3 -m unittest scripts.test_compatibility scripts.test_badges
       - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - uses: actions/upload-artifact@v7
         with:
