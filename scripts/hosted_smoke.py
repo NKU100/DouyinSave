@@ -18,6 +18,8 @@ CONSENT_BUTTONS = ("同意并继续", "同意并关闭", "同意并进入", "同
 BASIC_MODE = ("基本功能模式", "进入基本功能模式", "不同意但仅使用基本功能模式", "仅使用基本功能")
 ACTIONS = (SAVE, "分享", "分享给朋友", "复制链接", "清屏播放", "添加至稍后再看",
            "缓存视频", "重试", "加载中", "暂时无法播放", "登录", "不感兴趣", "退出基本功能模式")
+SHARE_DESCRIPTION = re.compile(r"分享(?:[ ：，,0-9.万亿]+)?(?:[ ，,]*按钮)?")
+PERMISSION_CONTROLLER = "com.android.permissioncontroller"
 HOST_ACTIVITY = re.compile(rf"{re.escape(HOST)}/([A-Za-z0-9_.$]+)")
 
 
@@ -89,6 +91,11 @@ class HostedSmoke(Smoke):
         self.report[f"moduleEnabled{'On' if enabled else 'Off'}"] = enabled
 
     def handle_onboarding(self, root):
+        deny = notification_denial(root)
+        if deny is not None:
+            self.click(root, deny)
+            self.report["notificationsDenied"] = True
+            return True
         label = onboarding_action(root, os.environ.get("DOUYINSAVE_CI_CONSENT") == "true")
         if not label:
             return False
@@ -146,34 +153,35 @@ class HostedSmoke(Smoke):
             return
         super().reveal_save_menu(root, width, height, x, y)
 
+    def open_home(self):
+        resolved = self.shell("cmd", "package", "resolve-activity", "--brief", "-a",
+                              "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", HOST)
+        components = [line for line in resolved.splitlines()
+                      if re.fullmatch(rf"{re.escape(HOST)}/[A-Za-z0-9_.$]+", line)]
+        if len(components) != 1:
+            raise RuntimeError("Douyin launcher activity is missing or ambiguous")
+        launched = self.shell("am", "start", "-W", "-n", components[0], timeout=45)
+        if "Error:" in launched or "Status: timeout" in launched:
+            raise RuntimeError("Douyin launcher did not start on the disposable device")
+
+        def feed_ready():
+            root, _ = self.nodes()
+            return not self.handle_onboarding(root) and bool(share_buttons(root))
+
+        self.wait_for(feed_ready, 60, "Douyin home feed on the disposable test device")
+
     def video_menu(self, aid, name):
-        if name == "native":
-            self.stage = "onboarding"
-            resolved = self.shell("cmd", "package", "resolve-activity", "--brief", "-a",
-                                  "android.intent.action.MAIN", "-c",
-                                  "android.intent.category.LAUNCHER", HOST)
-            components = [line for line in resolved.splitlines()
-                          if re.fullmatch(rf"{re.escape(HOST)}/[A-Za-z0-9_.$]+", line)]
-            if len(components) != 1:
-                raise RuntimeError("Douyin launcher activity is missing or ambiguous")
-            launched = self.shell("am", "start", "-W", "-n", components[0], timeout=45)
-            if "Error:" in launched or "Status: timeout" in launched:
-                raise RuntimeError("Douyin launcher did not start on the disposable device")
-
-            def settle():
-                root, _ = self.nodes()
-                if self.handle_onboarding(root):
-                    return False
-                focus = self.shell("dumpsys window | grep mCurrentFocus")
-                return HOST in focus and not any(self.find(root, label) for label in CONSENT_BUTTONS)
-
-            self.wait_for(settle, 35, "Douyin onboarding on the disposable test device")
-            self.stage = "native baseline"
+        self.stage = f"{name} app startup"
+        if name != "native":
+            # Start a new process after enabling the LSPosed module.
+            self.shell("am", "force-stop", HOST)
+        self.open_home()
+        self.stage = "native baseline" if name == "native" else "module save"
         self.menu_attempts = 0
         self.share_panel_attempted = False
         self.share_panel_requested = False
         try:
-            super().video_menu(aid, name)
+            super().video_menu(aid, name, restart_app=False)
         except RuntimeError as error:
             if str(error) != "Timed out waiting for native save menu" or "network_error" not in failure_signals(self):
                 raise
@@ -189,23 +197,40 @@ def labels_of(node):
     return tuple(node.get(key, "").strip() for key in ("text", "content-desc"))
 
 
+def node_visible(node):
+    return all(node.get(attr) != "false" for attr in ("visible", "visible-to-user"))
+
+
+def notification_denial(root):
+    nodes = [node for node in root.iter("node") if node.get("package") == PERMISSION_CONTROLLER
+             and node_visible(node)]
+    if not any("notifications" in label.lower() or "通知" in label
+               for node in nodes for label in labels_of(node)):
+        return None
+    buttons = [node for node in nodes
+               if node.get("resource-id") == f"{PERMISSION_CONTROLLER}:id/permission_deny_button"
+               and node.get("clickable") == "true" and node.get("enabled") == "true"]
+    return buttons[0] if len(buttons) == 1 else None
+
+
 def share_buttons(root):
     parents = {child: parent for parent in root.iter() for child in parent}
     targets = set()
     for node in root.iter("node"):
-        if node.get("package") != HOST or node.get("visible-to-user") == "false":
+        if node.get("package") != HOST or not node_visible(node):
             continue
-        if not any(re.fullmatch(r"分享(?:[ ：，,0-9.万亿]+)?", label) for label in labels_of(node)):
+        if not any(SHARE_DESCRIPTION.fullmatch(label) for label in labels_of(node)):
             continue
         while node.get("clickable") != "true" and node in parents:
             node = parents[node]
-        if node.get("package") == HOST and node.get("clickable") == "true" and node.get("enabled") == "true":
+        if node.get("package") == HOST and node_visible(node) and node.get("clickable") == "true" and node.get("enabled") == "true":
             targets.add(node)
     return list(targets)
 
 
 def visible_actions(root):
-    texts = {label for node in root.iter("node") if node.get("package") == HOST for label in labels_of(node)}
+    texts = {label for node in root.iter("node") if node.get("package") == HOST and node_visible(node)
+             for label in labels_of(node)}
     labels = {label for label in ACTIONS if label in texts}
     if share_buttons(root):
         labels.add("分享")
@@ -357,6 +382,7 @@ def main():
                                       "signals": failure_signals(smoke) if smoke else [],
                                       "onboardingActions": smoke.report.get("onboardingActionCount", 0) if smoke else 0,
                                       "networkRetries": smoke.network_retries if smoke else 0,
+                                      "notificationsDenied": bool(smoke and smoke.report.get("notificationsDenied")),
                                       "network": network_status(smoke) if smoke else {},
                                       "ui": ui_status(smoke) if smoke else {}}) + "\n")
         sys.exit(f"Runtime validation failed at {stage}: {reason[:400]}")

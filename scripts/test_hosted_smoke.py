@@ -31,3 +31,32 @@ class MenuEvidenceTest(unittest.TestCase):
         </hierarchy>''')
         self.assertEqual(len(share_buttons(root)), 1)
         self.assertEqual(visible_actions(root), ["保存至相册", "分享"])
+
+    def test_matches_the_real_share_control_description(self):
+        from scripts.hosted_smoke import share_buttons
+
+        root = ElementTree.fromstring('''<hierarchy>
+            <node package="com.ss.android.ugc.aweme" content-desc="分享40.4万，按钮"
+                  visible="true" clickable="true" enabled="true"/>
+            <node package="com.ss.android.ugc.aweme" content-desc="分享40.4万，按钮"
+                  visible="false" clickable="true" enabled="true"/>
+            <node package="com.ss.android.ugc.aweme" text="分享给朋友"
+                  visible="true" clickable="true" enabled="true"/>
+        </hierarchy>''')
+        self.assertEqual(share_buttons(root), [root[0]])
+
+
+class NotificationPermissionTest(unittest.TestCase):
+    def test_denies_the_system_notification_dialog_only(self):
+        from scripts.hosted_smoke import notification_denial
+
+        root = ElementTree.fromstring('''<hierarchy>
+            <node package="com.android.permissioncontroller"
+                  text="Allow Douyin to send you notifications?" visible="true"/>
+            <node package="com.android.permissioncontroller"
+                  resource-id="com.android.permissioncontroller:id/permission_deny_button"
+                  text="Don’t allow" visible="true" clickable="true" enabled="true"/>
+        </hierarchy>''')
+        self.assertIs(notification_denial(root), root[1])
+        root[0].set("text", "Allow Douyin to take pictures and record video?")
+        self.assertIsNone(notification_denial(root))
