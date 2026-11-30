@@ -197,8 +197,9 @@ class Smoke:
         else:
             self.shell("input", "swipe", x, y, x, y, "1050")
 
-    def video_menu(self, aid, name):
-        self.shell("am", "force-stop", HOST)
+    def video_menu(self, aid, name, *, restart_app=True):
+        if restart_app:
+            self.shell("am", "force-stop", HOST)
         self.launch_detail(aid)
         self.wait_for(lambda: self.detail_ready(aid), 90, "Douyin video detail")
         time.sleep(6)

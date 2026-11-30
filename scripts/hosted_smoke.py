@@ -29,6 +29,7 @@ class HostedSmoke(Smoke):
         self.network_retries = 0
         self.menu_attempts = 0
         self.menu_snapshots = []
+        self.detail_launches = []
         self.manager = manager
         manager.MODULE = MODULE
         manager.MODULE_LABEL = MODULE_LABEL
@@ -93,6 +94,18 @@ class HostedSmoke(Smoke):
         self.report["onboardingActionCount"] = self.report.get("onboardingActionCount", 0) + 1
         return True
 
+    def launch_detail(self, aid):
+        launched = self.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d",
+                              f"snssdk1128://aweme/detail/{aid}", "-p", HOST, timeout=35)
+        status = re.search(r"(?m)^Status: ([a-z_]+)$", launched)
+        activity = HOST_ACTIVITY.search(launched)
+        self.detail_launches.append({
+            "status": status.group(1) if status else "unreported",
+            "activity": activity.group(1) if activity else "unreported",
+        })
+        if "Error:" in launched or (status and status.group(1) == "timeout"):
+            raise RuntimeError("Android did not launch the Douyin video link")
+
     def detail_ready(self, aid):
         root, _ = self.nodes()
         if self.handle_onboarding(root):
@@ -150,7 +163,7 @@ class HostedSmoke(Smoke):
             self.network_retries += 1
             print(f"Retrying the original video detail once after an in-app network error ({name}).", flush=True)
             self.menu_attempts = 0
-            super().video_menu(aid, name)
+            super().video_menu(aid, name, restart_app=False)
 
 
 def labels_of(node):
@@ -177,7 +190,16 @@ def visible_actions(root):
 def ui_status(smoke):
     if not smoke.safe_device:
         return {}
-    status = {"menu_observations": smoke.menu_snapshots, "menu_attempts": smoke.menu_attempts}
+    status = {"menu_observations": smoke.menu_snapshots, "menu_attempts": smoke.menu_attempts,
+              "detail_launches": smoke.detail_launches}
+    try:
+        exited = smoke.shell("dumpsys", "activity", "exit-info", HOST, timeout=10)
+        status["exit_reasons"] = re.findall(
+            r"(?m)\breason=\d+\s+\(([A-Z_]+)\)", exited
+        )[:5]
+        status["live_process"] = bool(smoke.shell("pidof", HOST, timeout=8))
+    except (OSError, subprocess.SubprocessError):
+        status["live_process"] = False
     try:
         focus = smoke.shell("dumpsys window | grep mCurrentFocus", timeout=8)
         activity = HOST_ACTIVITY.search(focus)
