@@ -64,8 +64,8 @@ class Fixture:
 
 
 class Smoke:
-    def __init__(self, args):
-        self.fixture = Fixture.load(args.fixture)
+    def __init__(self, args, fixture=None):
+        self.fixture = fixture if fixture is not None else Fixture.load(args.fixture)
         self.adb = [args.adb, "-s", self.fixture.serial]
         self.output = args.output
         self.output.mkdir(parents=True, exist_ok=False)
@@ -325,7 +325,7 @@ class Smoke:
         self.report.update(result="passed", file=path, bytes=local.stat().st_size,
                            duration=float(media["format"]["duration"]))
 
-    def finish(self):
+    def finish(self, *, print_report=True):
         if self.safe_device:
             try:
                 (self.output / "douyinsave.log").write_text(self.tags())
@@ -335,7 +335,8 @@ class Smoke:
             except (OSError, subprocess.SubprocessError):
                 pass
         (self.output / "report.json").write_text(json.dumps(self.report, indent=2) + "\n")
-        print(json.dumps(self.report, ensure_ascii=False))
+        if print_report:
+            print(json.dumps(self.report, ensure_ascii=False))
 
 
 def version_code(value):

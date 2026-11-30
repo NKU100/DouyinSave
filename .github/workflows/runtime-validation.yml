@@ -15,6 +15,9 @@ on:
       publish_patch:
         type: boolean
         default: false
+    secrets:
+      DOUYINSAVE_SMOKE_AID:
+        required: true
 
 permissions:
   contents: read
@@ -22,11 +25,8 @@ permissions:
 jobs:
   smoke:
     if: github.repository == 'NKU100/DouyinSave' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, douyinsave-avd]
-    timeout-minutes: 30
-    concurrency:
-      group: douyinsave-avd
-      cancel-in-progress: false
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
     env:
       VERSION: ${{ inputs.version_code }}
       APK_URL: ${{ inputs.apk_url }}
@@ -39,28 +39,54 @@ jobs:
         with:
           name: douyinsave-debug
           path: build/runtime
-      - name: Verify and smoke-test the exact candidate
-        shell: bash
+      - uses: actions/checkout@v7
+        with:
+          repository: NKU100/ImPad
+          ref: bce70ed3f25950af0db9e9c31abd4616a2adfa50
+          path: impad-runtime
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - name: Prepare hosted runtime tools
         run: |
-          set -euo pipefail
-          : "${DOUYINSAVE_SMOKE_FIXTURE:?Set the AVD fixture path}"
-          : "${DOUYINSAVE_SMOKE_EVIDENCE_DIR:?Set a persistent evidence directory outside the checkout}"
-          : "${ANDROID_HOME:?Set the Android SDK path}"
-          out="$DOUYINSAVE_SMOKE_EVIDENCE_DIR/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          mkdir -p "$out" 2>/dev/null
-          if ! python3 scripts/compatibility.py inspect --url "$APK_URL" --expected-sha256 "$APK_SHA256" \
-            --apk build/runtime/douyin.apk --report build/runtime/candidate.json \
-            --build-tools "$ANDROID_HOME/build-tools/37.0.0" >"$out/apk.log" 2>&1; then
-            echo '::error::Could not reacquire the identical signed APK. See runner diagnostics.'
-            exit 1
-          fi
-          if ! python3 scripts/smoke.py --fixture "$DOUYINSAVE_SMOKE_FIXTURE" \
-            --version "$VERSION" --host-apk build/runtime/douyin.apk \
-            --module build/runtime/app-debug.apk --output "$out/$VERSION" >"$out/smoke.log" 2>&1; then
-            echo '::error::Runtime smoke did not pass. See runner diagnostics.'
-            exit 1
-          fi
-          printf 'Runtime smoke passed for Douyin versionCode %s.\n' "$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb kmod ffmpeg p7zip-full tesseract-ocr tesseract-ocr-chi-sim
+      - name: Verify the exact candidate APK
+        run: |
+          python3 - <<'PYCODE'
+          import json
+          import os
+          from pathlib import Path
+          from scripts.compatibility import download, digest
+          apk = Path('build/runtime/douyin.apk')
+          url = os.environ['APK_URL']
+          download(url, apk)
+          sha256 = digest(apk)
+          if sha256 != os.environ['APK_SHA256']:
+              raise SystemExit('Hosted APK differs from the signed candidate')
+          Path('build/runtime/candidate.json').write_text(json.dumps({
+              'version_code': int(os.environ['VERSION']), 'sha256': sha256, 'url': url,
+          }))
+          PYCODE
+      - name: Smoke-test the exact candidate on native ARM64
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOUYINSAVE_SMOKE_AID: ${{ secrets.DOUYINSAVE_SMOKE_AID }}
+        run: |
+          python3 -m scripts.hosted_smoke --impad impad-runtime --version "$VERSION" \
+            --host-apk build/runtime/douyin.apk --module build/runtime/app-debug.apk \
+            --output build/runtime/evidence
+      - name: Preserve acceptance status
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: douyinsave-runtime-status-${{ github.run_attempt }}
+          path: build/runtime/evidence/status.json
+          if-no-files-found: ignore
       - name: Prepare the verified version and regression patch
         if: inputs.publish_patch
         run: |

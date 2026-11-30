@@ -1,0 +1,164 @@
+"""Run the existing Douyin save smoke inside ImPad's hosted ReDroid environment."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from types import SimpleNamespace
+from xml.etree import ElementTree
+
+from scripts.smoke import HOST, MODULE, Smoke, version_code
+
+MODULE_LABEL = "抖音视频保存"
+
+
+class HostedSmoke(Smoke):
+    def __init__(self, args, probe, manager, serial, aid):
+        super().__init__(args, SimpleNamespace(serial=serial, aid=aid))
+        self.probe = probe
+        self.manager = manager
+        manager.MODULE = MODULE
+        manager.MODULE_LABEL = MODULE_LABEL
+        manager.EVIDENCE = self.output
+
+        def manager_ocr():
+            return subprocess.check_output(
+                ["tesseract", str(self.output / "manager-current.png"), "stdout",
+                 "-l", "eng+chi_sim", "--psm", "11", "tsv"],
+                text=True, stderr=subprocess.DEVNULL, timeout=30
+            )
+
+        manager.manager_ocr = manager_ocr
+        original_target = manager.ocr_target
+
+        def ocr_target(tsv, label):
+            node = original_target(tsv, label)
+            if node is None and label == MODULE_LABEL:
+                return original_target(tsv, " ".join(label))
+            return node
+
+        manager.ocr_target = ocr_target
+
+    def verify_device(self):
+        if (self.probe.report["status"] != "FRAMEWORK_ENVIRONMENT_READY"
+                or self.shell("getprop", "ro.product.name") != "redroid_arm64_only"
+                or self.shell("getprop", "sys.boot_completed") != "1"
+                or self.shell("id", "-u") != "0"):
+            raise RuntimeError("The disposable ARM64 ReDroid environment is not ready")
+        self.safe_device = True
+        self.shell("input", "keyevent", "KEYCODE_WAKEUP")
+        self.shell("wm", "dismiss-keyguard")
+
+    def nodes(self):
+        self.shell("env", "CLASSPATH=/data/local/tmp/ui-hierarchy.jar",
+                   "app_process", "/system/bin", "UiHierarchy", self.xml_path, timeout=24)
+        data = self.call("exec-out", "cat", self.xml_path, timeout=8)
+        root = ElementTree.fromstring(data)
+        if root.tag != "hierarchy":
+            raise ElementTree.ParseError("Missing UI hierarchy")
+        return root, data
+
+    def module_state(self, enabled):
+        if enabled:
+            self.manager.configure_manager(True)
+
+        def verified():
+            state, scope = self.scoped_state()
+            return state == enabled and (not enabled or scope == [(HOST,)])
+
+        if enabled:
+            self.wait_for(verified, 20, "verified LSPosed scope")
+        elif self.manager.manager_module_enabled() is not False:
+            raise RuntimeError("Fresh hosted device did not start with the module disabled")
+        self.report[f"moduleEnabled{'On' if enabled else 'Off'}"] = enabled
+
+    def video_menu(self, aid, name):
+        if name == "native":
+            self.shell("monkey", "-p", HOST, "-c", "android.intent.category.LAUNCHER", "1")
+
+            def settle():
+                root, _ = self.nodes()
+                texts = " ".join(node.get("text", "") for node in root.iter("node"))
+                for label in ("同意并继续", "同意"):
+                    options = self.find(root, label)
+                    if options and ("服务协议" in texts or "隐私政策" in texts):
+                        self.click(root, options[0])
+                        return False
+                focus = self.shell("dumpsys window | grep mCurrentFocus")
+                return HOST in focus and not any(self.find(root, label) for label in ("同意", "同意并继续"))
+
+            self.wait_for(settle, 35, "Douyin onboarding on the disposable test device")
+        super().video_menu(aid, name)
+
+
+def prepare_manager(probe, impad, directory, sdk):
+    manager = directory / "manager.apk"
+    manager.write_bytes(subprocess.check_output(
+        ["7z", "e", "-so", str(probe.output / "assets/lsposed.zip"), "manager.apk"], timeout=60
+    ))
+    probe.adb(["install", "-r", str(manager)], "install-manager", timeout=120)
+    android = sdk / "platforms/android-37.2/android.jar"
+    source = impad / "scripts/ci/UiHierarchy.java"
+    subprocess.run(["javac", "--release", "17", "-cp", str(android), "-d", directory, source],
+                   check=True, timeout=60)
+    ui = directory / "ui-hierarchy.jar"
+    subprocess.run([sdk / "build-tools/37.0.0/d8", "--min-api", "28", "--lib", android,
+                    "--output", ui, directory / "UiHierarchy.class"], check=True, timeout=60)
+    probe.adb(["push", str(ui), "/data/local/tmp/ui-hierarchy.jar"], "install-ui-hierarchy")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--impad", type=Path, required=True)
+    parser.add_argument("--version", type=version_code, required=True)
+    parser.add_argument("--host-apk", type=Path, required=True)
+    parser.add_argument("--module", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    aid = os.environ.get("DOUYINSAVE_SMOKE_AID", "")
+    if not re.fullmatch(r"[0-9]{1,24}", aid):
+        parser.error("DOUYINSAVE_SMOKE_AID must identify an approved public smoke-test video")
+
+    impad = args.impad.resolve(strict=True)
+    sys.path.insert(0, str(impad))
+    from scripts.ci import runtime_smoke as manager
+    from scripts.ci.redroid_environment_probe import Probe, SERIAL
+
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=False)
+    status = args.output / "status.json"
+    args.adb = "/usr/bin/adb"
+    os.environ.update(IMPAD_ADB_BINARY=args.adb, ANDROID_SERIAL=SERIAL)
+    probe = Probe(args.output / "framework")
+    smoke = None
+    stage = "framework setup"
+    try:
+        probe.setup()
+        stage = "manager setup"
+        prepare_manager(probe, impad, args.output, Path(os.environ["ANDROID_HOME"]))
+        args.output = args.output / "save"
+        smoke = HostedSmoke(args, probe, manager, SERIAL, aid)
+        smoke.run(args)
+        status.write_text(json.dumps({"result": "passed", "versionCode": int(args.version)}) + "\n")
+        print(f"Runtime save and video decoding passed for Douyin {args.version}.")
+    except Exception as error:
+        stage = smoke.stage if smoke else stage + " / " + probe.report["stage"]
+        if smoke:
+            smoke.report.update(stage=stage, error=str(error))
+        reason = str(error).replace(aid, "[sample]")
+        status.write_text(json.dumps({"result": "failed", "stage": stage,
+                                      "reason": reason[:400], "versionCode": int(args.version)}) + "\n")
+        sys.exit(f"Runtime validation failed at {stage}: {reason[:400]}")
+    finally:
+        try:
+            if smoke:
+                smoke.finish(print_report=False)
+        finally:
+            probe.cleanup()
+
+
+if __name__ == "__main__":
+    main()

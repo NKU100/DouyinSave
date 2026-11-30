@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       verify_runtime:
-        description: Recheck the exact APK on the runtime runner, including previously verified versions
+        description: Recheck the exact APK on the hosted runtime, including previously verified versions
         type: boolean
         default: false
       apk_url:
@@ -77,7 +77,6 @@ jobs:
   runtime:
     needs: [candidate, build]
     if: >-
-      vars.DOUYINSAVE_AVD_ENABLED == 'true' &&
       (github.event_name == 'schedule' ||
        (github.actor == 'NKU100' && github.triggering_actor == 'NKU100')) &&
       (needs.candidate.outputs.newer == 'true' ||
@@ -88,3 +87,5 @@ jobs:
       apk_url: ${{ needs.candidate.outputs.url }}
       apk_sha256: ${{ needs.candidate.outputs.sha256 }}
       publish_patch: ${{ needs.candidate.outputs.newer == 'true' }}
+    secrets:
+      DOUYINSAVE_SMOKE_AID: ${{ secrets.DOUYINSAVE_SMOKE_AID }}
