@@ -80,7 +80,17 @@ class HostedSmoke(Smoke):
 
     def video_menu(self, aid, name):
         if name == "native":
-            self.shell("monkey", "-p", HOST, "-c", "android.intent.category.LAUNCHER", "1")
+            self.stage = "onboarding"
+            resolved = self.shell("cmd", "package", "resolve-activity", "--brief", "-a",
+                                  "android.intent.action.MAIN", "-c",
+                                  "android.intent.category.LAUNCHER", HOST)
+            components = [line for line in resolved.splitlines()
+                          if re.fullmatch(rf"{re.escape(HOST)}/[A-Za-z0-9_.$]+", line)]
+            if len(components) != 1:
+                raise RuntimeError("Douyin launcher activity is missing or ambiguous")
+            launched = self.shell("am", "start", "-W", "-n", components[0], timeout=45)
+            if "Error:" in launched or "Status: timeout" in launched:
+                raise RuntimeError("Douyin launcher did not start on the disposable device")
 
             def settle():
                 root, _ = self.nodes()
@@ -92,6 +102,7 @@ class HostedSmoke(Smoke):
                 return HOST in focus and not any(self.find(root, label) for label in CONSENT_BUTTONS)
 
             self.wait_for(settle, 35, "Douyin onboarding on the disposable test device")
+            self.stage = "native baseline"
         super().video_menu(aid, name)
 
 
