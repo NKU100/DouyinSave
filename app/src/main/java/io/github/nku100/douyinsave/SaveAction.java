@@ -13,25 +13,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 final class SaveAction {
-    enum Binding {
-        V41_1_0(410101, "X.0y8K"),
-        V41_3_0(410301, "X.198b");
-
-        final int versionCode;
-        final String actionClass;
-
-        Binding(int versionCode, String actionClass) {
-            this.versionCode = versionCode;
-            this.actionClass = actionClass;
-        }
-    }
-
     private static final String[] PLAY_FIELDS = {
             "play_addr", "play_addr_h264", "play_addr_bytevc1"
     };
 
     final Method execute;
-    private final int versionCode;
     private final Field awemeField;
     private final Field source;
     private final Method type;
@@ -43,15 +29,12 @@ final class SaveAction {
 
     record Video(String id, List<String> urls) {}
 
-    SaveAction(ClassLoader loader, Binding binding) throws ReflectiveOperationException {
-        versionCode = binding.versionCode;
+    SaveAction(ClassLoader loader, SaveActionMatcher.Target match) throws ReflectiveOperationException {
         String target = DouyinSaveModule.TARGET;
-        Class<?> action = loader.loadClass(binding.actionClass);
-        Class<?> sharePackage = loader.loadClass(target + ".sharer.ui.SharePackage");
         Class<?> aweme = loader.loadClass(target + ".feed.model.Aweme");
-        execute = action.getDeclaredMethod("execute", Context.class, sharePackage);
-        awemeField = action.getDeclaredField("b");
-        source = action.getDeclaredField("g");
+        execute = match.execute();
+        awemeField = match.aweme();
+        source = match.source();
         if (awemeField.getType() != aweme || source.getType() != String.class
                 || execute.getReturnType() != void.class) {
             throw new NoSuchMethodException("Unexpected native save action signature");
@@ -113,8 +96,9 @@ final class SaveAction {
             return cached;
         }
         try {
-            supported = context.getPackageManager().getPackageInfo(DouyinSaveModule.TARGET, 0)
-                    .getLongVersionCode() == versionCode;
+            long version = context.getPackageManager().getPackageInfo(DouyinSaveModule.TARGET, 0)
+                    .getLongVersionCode();
+            supported = version == 410101 || version == 410301;
         } catch (PackageManager.NameNotFoundException error) {
             supported = false;
         }

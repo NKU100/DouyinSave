@@ -3,13 +3,16 @@ package io.github.nku100.douyinsave;
 import android.content.Context;
 import android.util.Log;
 
+import java.io.File;
+import java.util.Objects;
+
 import io.github.libxposed.api.XposedModule;
 
 public final class DouyinSaveModule extends XposedModule {
     static final String TARGET = "com.ss.android.ugc.aweme";
     static final String TAG = "DouyinSave";
 
-    private boolean hooked;
+    private boolean attempted;
     private String processName;
 
     @Override
@@ -19,23 +22,19 @@ public final class DouyinSaveModule extends XposedModule {
 
     @Override
     public synchronized void onPackageReady(PackageReadyParam param) {
-        if (hooked || !TARGET.equals(processName) || !TARGET.equals(param.getPackageName())
+        if (attempted || !TARGET.equals(processName) || !TARGET.equals(param.getPackageName())
                 || !param.isFirstPackage()) {
             return;
         }
+        attempted = true;
 
-        var writer = new VideoSaver();
-        for (SaveAction.Binding profile : SaveAction.Binding.values()) {
-            hooked |= installBinding(param.getClassLoader(), profile, writer);
-        }
-        if (!hooked) {
-            Log.i(TAG, "No supported native save action found");
-        }
-    }
-
-    private boolean installBinding(ClassLoader loader, SaveAction.Binding profile, VideoSaver writer) {
         try {
-            var binding = new SaveAction(loader, profile);
+            var module = Objects.requireNonNull(getModuleApplicationInfo());
+            System.load(new File(module.nativeLibraryDir, "libdexkit.so").getAbsolutePath());
+            ClassLoader loader = param.getClassLoader();
+            var match = SaveActionMatcher.resolve(param.getApplicationInfo().sourceDir, loader);
+            var binding = new SaveAction(loader, match);
+            var writer = new VideoSaver();
             hook(binding.execute).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 try {
                     Context context = (Context) chain.getArg(0);
@@ -49,13 +48,9 @@ public final class DouyinSaveModule extends XposedModule {
                 }
                 return chain.proceed();
             });
-            Log.i(TAG, "Native save hook installed for " + profile.versionCode);
-            return true;
-        } catch (ClassNotFoundException ignored) {
-            return false;
+            Log.i(TAG, "Matched native save action " + binding.execute.getDeclaringClass().getName());
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
-            Log.w(TAG, "Native save binding unavailable for " + profile.versionCode, error);
-            return false;
+            Log.w(TAG, "Native save binding unavailable", error);
         }
     }
 }

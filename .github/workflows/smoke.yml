@@ -1,0 +1,91 @@
+name: Build and smoke test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      runtime:
+        description: Run the native save test on the dedicated AVD runner
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+      - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: douyinsave-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  runtime:
+    if: github.event_name == 'workflow_dispatch' && inputs.runtime
+    needs: build
+    runs-on: [self-hosted, douyinsave-avd]
+    timeout-minutes: 25
+    concurrency:
+      group: douyinsave-avd
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: douyinsave-debug
+          path: module
+      - name: Verify the runner target
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(adb -s emulator-5588 emu avd name | tr -d '\r' | head -n1)" = DouyinApi37
+          test "$(adb -s emulator-5588 shell getprop sys.boot_completed | tr -d '\r')" = 1
+      - name: Test both supported versions
+        shell: bash
+        run: |
+          set -eu
+          : "${DOUYIN_SMOKE_410101_APK:?Set the path to the verified Douyin 41.1.0 APK}"
+          : "${DOUYIN_SMOKE_410301_APK:?Set the path to the verified Douyin 41.3.0 APK}"
+          out="smoke-evidence/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          result=0
+          for version in 410101 410301; do
+            if [ "$version" = 410101 ]; then
+              apk="$DOUYIN_SMOKE_410101_APK"
+            else
+              apk="$DOUYIN_SMOKE_410301_APK"
+            fi
+            mkdir -p "$out"
+            if ! adb -s emulator-5588 install --no-incremental -r -d "$apk" > "$out/install-$version.txt" 2>&1; then
+              cat "$out/install-$version.txt"
+              result=1
+              continue
+            fi
+            python3 scripts/smoke.py --version "$version" --module module/app-debug.apk \
+              --output "$out/$version" || result=1
+          done
+          exit "$result"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: douyinsave-runtime-evidence
+          path: |
+            smoke-evidence/${{ github.run_id }}-${{ github.run_attempt }}/
+            !smoke-evidence/**/*.mp4
+          if-no-files-found: warn
+          retention-days: 7

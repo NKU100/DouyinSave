@@ -12,8 +12,12 @@ android {
         applicationId = "io.github.nku100.douyinsave"
         minSdk = 29
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
+    }
+
+    packaging {
+        jniLibs.useLegacyPackaging = true
     }
 
     compileOptions {
@@ -24,5 +28,6 @@ android {
 
 dependencies {
     compileOnly(libs.libxposed.api)
+    implementation(libs.dexkit)
     testImplementation(libs.junit)
 }
