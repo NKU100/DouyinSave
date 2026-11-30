@@ -15,10 +15,12 @@ import ssl
 import subprocess
 import sys
 import time
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 PACKAGE = "com.ss.android.ugc.aweme"
+PUBLISHER = "https://d.toutiao.com/mGFG?apk=1"
 STORE = f"https://sj.qq.com/appdetail/{PACKAGE}"
 CDN = "imtt2.dd.qq.com"
 SIGNER = "5182ae3b1b85337bb182cf24882449f84447ded18e296a747a9f6a0a2622512e"
@@ -33,7 +35,7 @@ WORKERS = 6
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
-        raise ValueError(f"Unexpected HTTP redirect from {urlsplit(request.full_url).hostname}")
+        return None
 
 
 class EdgeConnection(HTTPSConnection):
@@ -90,12 +92,34 @@ def mainland_edges():
         return list(dict.fromkeys(edge for group in groups for edge in group))
 
 
+def official_build_code(url):
+    match = re.fullmatch(
+        r"https://lf[0-9]+-apk\.ugapk\.cn/package/apk/aweme/[0-9]+_([1-9][0-9]{0,9})/"
+        r"[A-Za-z0-9_-]+\.apk(?:\?v=[0-9]+)?", url
+    )
+    return int(match.group(1)) if match else None
+
+
+def publisher_url():
+    try:
+        with get(PUBLISHER):
+            raise ValueError("Publisher download link did not redirect")
+    except HTTPError as redirect:
+        with redirect:
+            url = redirect.headers.get("Location", "")
+            if redirect.code not in (301, 302, 303, 307, 308) or official_build_code(url) is None:
+                raise ValueError(f"Publisher returned an unexpected Android download (HTTP {redirect.code})")
+            return url
+
+
 def validate_url(url):
+    if official_build_code(url) is not None:
+        return url
     host = re.escape(CDN)
     package = re.escape(PACKAGE)
     if not re.fullmatch(rf"https://{host}/[0-9A-Za-z./_-]+\.apk"
                         rf"(?:\?fsname={package}_{VERSION_NAME}\.apk)?", url):
-        raise ValueError("Expected an HTTPS APK URL on the Tencent App Store CDN")
+        raise ValueError("Expected an HTTPS Douyin APK URL from the publisher or Tencent App Store")
     return url
 
 
@@ -180,9 +204,9 @@ def download(url, destination):
                 download_stream(url, temporary, size, None)
             except (OSError, ValueError, IncompleteRead) as stream_error:
                 print(f"Default CDN route failed: {stream_error}", file=sys.stderr, flush=True)
-                edges = mainland_edges()
+                edges = mainland_edges() if urlsplit(url).hostname == CDN else []
                 if not edges:
-                    raise ValueError("No alternative Tencent CDN edge was found") from stream_error
+                    raise ValueError(f"Could not download the complete APK: {stream_error}") from stream_error
                 print(f"Retrying incomplete ranges across {len(edges)} Tencent CDN edges", flush=True)
                 download_ranges(url, temporary, size, (*edges, None))
         temporary.replace(destination)
@@ -234,8 +258,8 @@ def main():
     inspect_apk.add_argument("--build-tools", type=Path, required=True)
     inspect_apk.add_argument("--apk", type=Path, required=True)
     source = inspect_apk.add_mutually_exclusive_group()
-    source.add_argument("--download", action="store_true", help="Use the current Tencent App Store APK")
-    source.add_argument("--url", help="Use an exact Tencent App Store CDN URL")
+    source.add_argument("--download", action="store_true", help="Discover the current published Douyin APK")
+    source.add_argument("--url", help="Use an exact publisher or Tencent App Store CDN URL")
     inspect_apk.add_argument("--expected-sha256")
     inspect_apk.add_argument("--report", type=Path, required=True)
     add = subparsers.add_parser("add-version")
@@ -252,15 +276,25 @@ def main():
 
     url = args.url
     if args.download:
-        with get(STORE) as response:
-            page = response.read(4 * 1024 * 1024).decode()
-        url = discover(page)
-    if url:
+        try:
+            url = publisher_url()
+            print("Downloading the APK from the Douyin publisher CDN", flush=True)
+            download(url, args.apk)
+        except (OSError, ValueError, IncompleteRead) as error:
+            print(f"Publisher download failed. Checking Tencent App Store. {error}",
+                  file=sys.stderr, flush=True)
+            with get(STORE) as response:
+                url = discover(response.read(4 * 1024 * 1024).decode())
+            download(url, args.apk)
+    elif url:
         download(url, args.apk)
     report = verify(args.apk, args.build_tools)
     if args.expected_sha256 and report["sha256"] != args.expected_sha256:
         raise ValueError("Downloaded APK no longer matches the inspected candidate SHA-256")
     if url:
+        publisher_code = official_build_code(url)
+        if publisher_code is not None and publisher_code != report["version_code"]:
+            raise ValueError("Publisher download path differs from the signed APK version")
         names = parse_qs(urlsplit(url).query).get("fsname", [])
         expected_name = f'{PACKAGE}_{report["version_name"]}.apk'
         if names and names != [expected_name]:

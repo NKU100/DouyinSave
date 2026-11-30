@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       apk_url:
-        description: Exact Tencent App Store CDN APK URL, or leave blank for the current listing
+        description: Exact publisher or Tencent App Store APK URL, or leave blank for automatic discovery
         type: string
         required: false
 

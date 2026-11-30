@@ -34,8 +34,8 @@ GitHub Actions 的 **Build module APK** 在推送到 `main` 或提交面向 `mai
 
 ## 自动适配
 
-**Check Douyin compatibility** 每天检查[应用宝抖音详情页](https://sj.qq.com/appdetail/com.ss.android.ugc.aweme)。也可以在 Actions 手动运行，输入精确的应用宝 CDN 下载地址，或留空检查当前上架版本。
+**Check Douyin compatibility** 每天从[抖音官方下载入口](https://d.toutiao.com/mGFG?apk=1)检查新版，下载失败时改查[应用宝抖音详情页](https://sj.qq.com/appdetail/com.ss.android.ugc.aweme)。也可以在 Actions 手动运行，输入精确的官方或应用宝 CDN 下载地址，或留空自动发现版本。
 
 流程核对 APK 签名、包名和版本号，并在 GitHub 托管的模拟器上加载 APK 文件，用生产代码解析原生保存入口及播放字段。这一步不会启动抖音。发现高于当前支持列表的版本，且匹配成功时，流程构建包含该版本的候选模块，产出调试 APK 和版本表补丁。
 
-配置专用 runner 后，流程重新下载并按 SHA-256 核对同一份抖音 APK，再用候选模块运行完整的相册保存验证。runner 需要能访问应用宝下载源，并在 `ANDROID_HOME` 下安装 Android Build Tools 37.0.0。设备验证成功后，维护者可从 `douyinsave-verified-<versionCode>` 下载补丁，在当前 `main` 应用并提交。若特征匹配失败，请检查该次运行里的匹配异常。发布新的模块版本时，以仓库中已审核的版本表为准。
+配置专用 runner 后，流程重新下载并按 SHA-256 核对同一份抖音 APK，再用候选模块运行完整的相册保存验证。runner 需要能访问候选 APK 的下载源，并在 `ANDROID_HOME` 下安装 Android Build Tools 37.0.0。设备验证成功后，维护者可从 `douyinsave-verified-<versionCode>` 下载补丁，在当前 `main` 应用并提交。若特征匹配失败，请检查该次运行里的匹配异常。发布新的模块版本时，以仓库中已审核的版本表为准。
