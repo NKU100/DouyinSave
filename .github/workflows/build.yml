@@ -7,6 +7,11 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      candidate_report:
+        description: Run-local artifact containing the signed APK report for a new candidate
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -26,10 +31,30 @@ jobs:
           cache: gradle
       - uses: android-actions/setup-android@v4
       - run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
-      - run: python3 -m unittest scripts.test_compatibility scripts.test_badges
-      - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - uses: actions/download-artifact@v8
+        if: inputs.candidate_report
+        with:
+          name: ${{ inputs.candidate_report }}
+          path: build/candidate-input
+      - name: Enable the candidate in this build
+        if: inputs.candidate_report
+        run: python3 scripts/compatibility.py add-version --report build/candidate-input/candidate.json
+      - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: actions/upload-artifact@v7
         with:
           name: douyinsave-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: douyinsave-static-probe
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  regression:
+    needs: build
+    uses: ./.github/workflows/static-regression.yml

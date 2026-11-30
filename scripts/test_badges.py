@@ -16,24 +16,30 @@ class BadgeTest(unittest.TestCase):
         }
         self.report = {
             "version_name": "42.1.0", "version_code": 420101, "sha256": "a" * 64,
-            "newer": "true",
+            "newer": "true", "verified": "false",
         }
         self.jobs = {
-            "candidate": {"steps": [{"name": "Probe the production binding", "conclusion": "success"}]},
-            "runtime": {"conclusion": "skipped"},
+            "candidate": {"steps": []},
+            "static": {"conclusion": "success"},
+            "smoke": {"conclusion": "skipped"},
         }
 
     def test_pending_and_static_only_are_not_green(self):
         pending = badges.badge_record(self.run, self.report, self.jobs)
         self.assertEqual((pending["message"], pending["color"]), ("42.1.0 · 待运行验证", "yellow"))
-        self.report["newer"] = "false"
+        self.report.update(newer="false", verified="true")
         static = badges.badge_record(self.run, self.report, self.jobs)
-        self.assertEqual((static["message"], static["color"]), ("42.1.0 · 特征匹配通过", "blue"))
+        self.assertEqual((static["message"], static["color"]), ("42.1.0 · 固定样本回归通过", "blue"))
 
     def test_green_requires_runtime_and_candidate_evidence(self):
-        self.jobs["runtime"]["conclusion"] = "success"
+        self.jobs["smoke"]["conclusion"] = "success"
         self.assertEqual(badges.appearance(self.run, self.report, self.jobs), ("运行通过", "brightgreen"))
         self.assertEqual(badges.appearance(self.run, {}, self.jobs)[1], "lightgrey")
+
+    def test_runtime_success_cannot_replace_static_regression(self):
+        self.jobs["static"]["conclusion"] = "skipped"
+        self.jobs["smoke"]["conclusion"] = "success"
+        self.assertEqual(badges.appearance(self.run, self.report, self.jobs)[1], "lightgrey")
 
     def test_download_failure_does_not_invent_a_version(self):
         self.run["conclusion"] = "failure"

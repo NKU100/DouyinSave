@@ -32,8 +32,7 @@ public final class DouyinSaveModule extends XposedModule {
             var module = Objects.requireNonNull(getModuleApplicationInfo());
             System.load(new File(module.nativeLibraryDir, "libdexkit.so").getAbsolutePath());
             ClassLoader loader = param.getClassLoader();
-            var match = SaveActionMatcher.resolve(param.getApplicationInfo().sourceDir, loader);
-            var binding = new SaveAction(loader, match);
+            var binding = SaveAction.resolve(param.getApplicationInfo().sourceDir, loader);
             var writer = new VideoSaver();
             hook(binding.execute).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 try {

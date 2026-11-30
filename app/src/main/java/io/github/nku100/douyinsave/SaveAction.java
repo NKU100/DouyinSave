@@ -30,7 +30,11 @@ final class SaveAction {
 
     record Video(String id, List<String> urls) {}
 
-    SaveAction(ClassLoader loader, SaveActionMatcher.Target match) throws ReflectiveOperationException {
+    static SaveAction resolve(String apkPath, ClassLoader loader) throws ReflectiveOperationException {
+        return new SaveAction(loader, SaveActionMatcher.resolve(apkPath, loader));
+    }
+
+    private SaveAction(ClassLoader loader, SaveActionMatcher.Target match) throws ReflectiveOperationException {
         String target = DouyinSaveModule.TARGET;
         Class<?> aweme = loader.loadClass(target + ".feed.model.Aweme");
         execute = match.execute();

@@ -5,6 +5,10 @@ on:
     - cron: '38 2 * * *'
   workflow_dispatch:
     inputs:
+      verify_runtime:
+        description: Recheck the exact APK on the runtime runner, including previously verified versions
+        type: boolean
+        default: false
       apk_url:
         description: Exact publisher or Tencent App Store APK URL, or leave blank for automatic discovery
         type: string
@@ -31,6 +35,8 @@ jobs:
       url: ${{ steps.apk.outputs.url }}
       sha256: ${{ steps.apk.outputs.sha256 }}
       newer: ${{ steps.apk.outputs.newer }}
+      verified: ${{ steps.apk.outputs.verified }}
+      report: douyinsave-badge-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,9 +45,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
       - uses: android-actions/setup-android@v4
-      - run: sdkmanager 'platforms;android-37.2' "build-tools;$BUILD_TOOLS_VERSION"
+      - run: sdkmanager "build-tools;$BUILD_TOOLS_VERSION"
       - name: Find and verify the Douyin APK
         id: apk
         env:
@@ -62,105 +67,24 @@ jobs:
           path: build/compatibility/candidate.json
           if-no-files-found: error
           retention-days: 7
-      - run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Enable KVM
-        run: sudo chmod 666 /dev/kvm
-      - name: Probe the production binding
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          ram-size: 6144M
-          emulator-boot-timeout: 360
-          script: bash scripts/probe-binding.sh build/compatibility/douyin.apk
-      - name: Build candidate and version-list patch
-        if: steps.apk.outputs.newer == 'true'
-        run: |
-          python3 scripts/compatibility.py add-version --report build/compatibility/candidate.json
-          git diff -- compatibility/versions.json > build/compatibility/verified-versions.patch
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-      - name: Upload candidate for runtime validation
-        if: steps.apk.outputs.newer == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: douyinsave-candidate-${{ steps.apk.outputs.version_code }}
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            build/compatibility/candidate.json
-            build/compatibility/verified-versions.patch
-          if-no-files-found: error
-          retention-days: 7
-      - name: Summarize compatibility check
-        if: success()
-        env:
-          VERSION: ${{ steps.apk.outputs.version_name }}
-          VERSION_CODE: ${{ steps.apk.outputs.version_code }}
-          VERIFIED: ${{ steps.apk.outputs.verified }}
-          NEWER: ${{ steps.apk.outputs.newer }}
-        run: |
-          {
-            printf 'Static binding matched for Douyin %s (%s).\n\n' "$VERSION" "$VERSION_CODE"
-            if [[ "$NEWER" == true ]]; then
-              echo 'Candidate built. Support requires the runtime smoke to pass.'
-            elif [[ "$VERIFIED" == true ]]; then
-              echo 'This version is already in the verified version list.'
-            else
-              echo 'The store version precedes the verified baseline.'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: candidate
+    uses: ./.github/workflows/build.yml
+    with:
+      candidate_report: ${{ needs.candidate.outputs.newer == 'true' && needs.candidate.outputs.report || '' }}
 
   runtime:
-    needs: candidate
+    needs: [candidate, build]
     if: >-
-      needs.candidate.outputs.newer == 'true' &&
       vars.DOUYINSAVE_AVD_ENABLED == 'true' &&
       (github.event_name == 'schedule' ||
-       (github.actor == 'NKU100' && github.triggering_actor == 'NKU100'))
-    runs-on: [self-hosted, douyinsave-avd]
-    timeout-minutes: 30
-    concurrency:
-      group: douyinsave-avd
-      cancel-in-progress: false
-    env:
-      VERSION: ${{ needs.candidate.outputs.version }}
-      VERSION_NAME: ${{ needs.candidate.outputs.version_name }}
-      APK_URL: ${{ needs.candidate.outputs.url }}
-      APK_SHA256: ${{ needs.candidate.outputs.sha256 }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: douyinsave-candidate-${{ needs.candidate.outputs.version }}
-          path: candidate
-      - name: Verify and smoke-test the exact candidate
-        shell: bash
-        run: |
-          set -euo pipefail
-          : "${DOUYINSAVE_SMOKE_FIXTURE:?Set the AVD fixture path}"
-          : "${DOUYINSAVE_SMOKE_EVIDENCE_DIR:?Set a persistent evidence directory outside the checkout}"
-          : "${ANDROID_HOME:?Set the Android SDK path}"
-          out="$DOUYINSAVE_SMOKE_EVIDENCE_DIR/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          mkdir -p "$out" 2>/dev/null
-          if ! python3 scripts/compatibility.py inspect --url "$APK_URL" --expected-sha256 "$APK_SHA256" \
-            --apk candidate/douyin.apk --report "$out/candidate.json" \
-            --build-tools "$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION" >"$out/apk.log" 2>&1; then
-            echo '::error::Could not reacquire the identical signed APK. See runner diagnostics.'
-            exit 1
-          fi
-          if ! python3 scripts/smoke.py --fixture "$DOUYINSAVE_SMOKE_FIXTURE" \
-            --version "$VERSION" --host-apk candidate/douyin.apk \
-            --module candidate/app/build/outputs/apk/debug/app-debug.apk \
-            --output "$out/$VERSION" >"$out/smoke.log" 2>&1; then
-            echo '::error::Runtime smoke did not pass. See runner diagnostics.'
-            exit 1
-          fi
-          printf 'Runtime smoke passed for Douyin %s (%s).\n' "$VERSION_NAME" "$VERSION" >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish smoke-verified version patch
-        uses: actions/upload-artifact@v7
-        with:
-          name: douyinsave-verified-${{ needs.candidate.outputs.version }}
-          path: candidate/build/compatibility/verified-versions.patch
-          if-no-files-found: error
+       (github.actor == 'NKU100' && github.triggering_actor == 'NKU100')) &&
+      (needs.candidate.outputs.newer == 'true' ||
+       (inputs.verify_runtime && needs.candidate.outputs.verified == 'true'))
+    uses: ./.github/workflows/runtime-validation.yml
+    with:
+      version_code: ${{ needs.candidate.outputs.version }}
+      apk_url: ${{ needs.candidate.outputs.url }}
+      apk_sha256: ${{ needs.candidate.outputs.sha256 }}
+      publish_patch: ${{ needs.candidate.outputs.newer == 'true' }}

@@ -49,7 +49,8 @@ def read_evidence(path):
                 or not 0 < report["version_code"] < 2**31
                 or not isinstance(report.get("sha256"), str)
                 or not re.fullmatch(r"[a-f0-9]{64}", report["sha256"])
-                or report.get("newer") not in {"true", "false"}):
+                or report.get("newer") not in {"true", "false"}
+                or report.get("verified") not in {"true", "false"}):
             return {}
         return report
     except (OSError, ValueError, TypeError):
@@ -67,22 +68,27 @@ def appearance(run, evidence, jobs):
 
     candidate = jobs.get("candidate", {})
     steps = {step["name"]: step["conclusion"] for step in candidate.get("steps", [])}
-    runtime = jobs.get("runtime", {}).get("conclusion")
+    runtime = jobs.get("smoke", {}).get("conclusion")
+    regression = jobs.get("static", {}).get("conclusion")
     if steps.get("Find and verify the Douyin APK") == "failure":
         return "APK 获取或校验失败", "red"
-    if not evidence:
-        return "缺少验证记录", "lightgrey"
     if runtime == "failure":
         return "运行验证未通过", "red"
+    if regression == "failure":
+        return "固定样本回归失败", "red"
+    if not evidence:
+        return "缺少验证记录", "lightgrey"
     if conclusion == "failure":
         return "检查失败", "red"
-    if steps.get("Probe the production binding") != "success":
-        return "特征检查未完成", "lightgrey"
+    if regression != "success":
+        return "固定样本回归未完成", "lightgrey"
     if runtime == "success":
         return "运行通过", "brightgreen"
     if evidence["newer"] == "true":
         return "待运行验证", "yellow"
-    return "特征匹配通过", "blue"
+    if evidence["verified"] == "true":
+        return "固定样本回归通过", "blue"
+    return "旧版未验证", "lightgrey"
 
 
 def badge_record(run, evidence, jobs):
@@ -149,7 +155,7 @@ def main():
         evidence = read_evidence(evidence_path)
         source = f"repos/{REPOSITORY}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs"
         response = subprocess.run(["gh", "api", source], capture_output=True, text=True, check=True)
-        jobs = {job["name"]: job for job in json.loads(response.stdout)["jobs"]}
+        jobs = {job["name"].split(" / ")[-1]: job for job in json.loads(response.stdout)["jobs"]}
     branch, filename, _ = ENDPOINTS[run["path"]]
     publish(branch, filename, badge_record(run, evidence, jobs))
 

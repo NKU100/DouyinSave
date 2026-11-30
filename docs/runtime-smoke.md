@@ -26,16 +26,14 @@ python3 scripts/smoke.py --fixture "$DOUYINSAVE_SMOKE_FIXTURE" \
 
 `--output` 使用尚不存在的目录。要在验证前安装抖音，可传入 `--host-apk`。脚本先核对模拟器和屏幕，再执行安装。验证会留下截图、日志、相册状态和解码结果。
 
-GitHub Actions 的 **Build module APK** 在推送到 `main` 或提交面向 `main` 的 PR 时运行单元测试、Lint 和构建，并上传调试 APK。
+## CI 分工
 
-仓库所有者可从 `main` 手动运行 **Validate DouyinSave runtime**。该流程会先构建本次提交，再把 APK 交给专用 AVD 逐个验证两个抖音版本。准备好带 `douyinsave-avd` 标签的专用 runner 后，将仓库变量 `DOUYINSAVE_AVD_ENABLED` 设为 `true`。在 runner 环境中提供 `DOUYINSAVE_SMOKE_FIXTURE`、`DOUYIN_SMOKE_410101_APK` 和 `DOUYIN_SMOKE_410301_APK` 的绝对路径。
+**Build module APK** 运行单元测试、Lint 和打包，并使用生成的模块 APK 对 `compatibility/regression.json` 中的固定样本跑静态回归。静态探针和 LSPosed 模块调用同一个生产入口 `SaveAction.resolve`，检查 APK 中的入口和字段能否绑定。云端使用记录了下载地址的样本，并校验签名、版本号和 SHA-256。只有本地存档的样本也可通过 `python3 -m scripts.regression --local-apks <目录> --build-tools <Android Build Tools 目录> --output <目录>` 准备，文件名为 `douyin-<versionCode>.apk`。
 
-配置文件、抖音 APK 和运行时证据由运行环境保管。Actions 日志只记录每个版本的结果，在 runner 环境中用 `DOUYINSAVE_SMOKE_EVIDENCE_DIR` 指定工作区外的绝对路径，保存详细诊断。
+**Check Douyin compatibility** 每天从[抖音官方下载入口](https://d.toutiao.com/mGFG?apk=1)检查版本，下载失败时改查[应用宝](https://sj.qq.com/appdetail/com.ss.android.ugc.aweme)。手动运行时可以指定精确的官方或应用宝 CDN 下载地址。
 
-## 自动适配
+发现新版本时，工作流在本次构建里临时启用候选版本，然后对旧样本做回归。回归通过后，共用的运行验证工作流使用同一份模块产物，以及 SHA-256 一致的候选抖音 APK，执行原生保存全链路。要手动重跑已支持版本的运行验证，可在 **Check Douyin compatibility** 勾选 `verify_runtime`。
 
-**Check Douyin compatibility** 每天从[抖音官方下载入口](https://d.toutiao.com/mGFG?apk=1)检查新版，下载失败时改查[应用宝抖音详情页](https://sj.qq.com/appdetail/com.ss.android.ugc.aweme)。也可以在 Actions 手动运行，输入精确的官方或应用宝 CDN 下载地址，或留空自动发现版本。
+准备好带 `douyinsave-avd` 标签的专用 runner 后，将仓库变量 `DOUYINSAVE_AVD_ENABLED` 设为 `true`。runner 环境需要提供 `DOUYINSAVE_SMOKE_FIXTURE` 和 `DOUYINSAVE_SMOKE_EVIDENCE_DIR` 的绝对路径，并在 `ANDROID_HOME` 下安装 Android Build Tools 37.0.0。配置、APK、截图与视频均留在运行机器上。
 
-流程核对 APK 签名、包名和版本号，并在 GitHub 托管的模拟器上加载 APK 文件，用生产代码解析原生保存入口及播放字段。这一步不会启动抖音。发现高于当前支持列表的版本，且匹配成功时，流程构建包含该版本的候选模块，产出调试 APK 和版本表补丁。
-
-配置专用 runner 后，流程重新下载并按 SHA-256 核对同一份抖音 APK，再用候选模块运行完整的相册保存验证。runner 需要能访问候选 APK 的下载源，并在 `ANDROID_HOME` 下安装 Android Build Tools 37.0.0。设备验证成功后，维护者可从 `douyinsave-verified-<versionCode>` 下载补丁，在当前 `main` 应用并提交。若特征匹配失败，请检查该次运行里的匹配异常。发布新的模块版本时，以仓库中已审核的版本表为准。
+新版通过运行验证后，`douyinsave-verified-<versionCode>` 产物提供一份同时更新支持列表和固定回归样本的补丁。维护者可从当前 `main` 应用补丁并提交。

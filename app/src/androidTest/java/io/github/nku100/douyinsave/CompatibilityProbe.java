@@ -9,7 +9,7 @@ import java.io.File;
 
 import dalvik.system.DexClassLoader;
 
-/** Resolves the production binding from an APK file without installing or starting Douyin. */
+/** Runs the production binding as a static regression on an APK file without installing or starting Douyin. */
 public final class CompatibilityProbe extends Instrumentation {
     @Override
     public void onCreate(Bundle arguments) {
@@ -26,7 +26,7 @@ public final class CompatibilityProbe extends Instrumentation {
             System.loadLibrary("dexkit");
             var loader = new DexClassLoader(apk.getAbsolutePath(),
                     context.getCodeCacheDir().getAbsolutePath(), null, context.getClassLoader());
-            new SaveAction(loader, SaveActionMatcher.resolve(apk.getAbsolutePath(), loader));
+            SaveAction.resolve(apk.getAbsolutePath(), loader);
             result.putString("stream", "DOUYINSAVE_BINDING_MATCHED\n");
             finish(Activity.RESULT_OK, result);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {

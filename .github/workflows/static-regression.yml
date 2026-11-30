@@ -1,0 +1,50 @@
+name: Regress verified Douyin builds
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'build-tools;37.0.0'
+      - uses: actions/download-artifact@v8
+        with:
+          name: douyinsave-debug
+          path: build/regression
+      - uses: actions/download-artifact@v8
+        with:
+          name: douyinsave-static-probe
+          path: build/regression
+      - uses: actions/cache@v5
+        with:
+          path: build/regression-cache
+          key: douyinsave-regression-v1-${{ hashFiles('compatibility/regression.json') }}
+          restore-keys: douyinsave-regression-v1-
+      - name: Prepare the pinned signed fixtures
+        run: |
+          python3 -m scripts.regression --build-tools "$ANDROID_HOME/build-tools/37.0.0" \
+            --output build/regression/fixtures --cache build/regression-cache
+      - name: Enable KVM
+        run: sudo chmod 666 /dev/kvm
+      - name: Regress the production binding
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          ram-size: 6144M
+          emulator-boot-timeout: 360
+          script: bash scripts/probe-binding.sh build/regression/app-debug.apk build/regression/app-debug-androidTest.apk build/regression/fixtures/*.apk

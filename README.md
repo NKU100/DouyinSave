@@ -2,7 +2,7 @@
 
 [![构建](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FNKU100%2FDouyinSave%2Fbuild-badge-data%2Fbuild.json)](https://github.com/NKU100/DouyinSave/actions/workflows/build.yml) [![抖音适配](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FNKU100%2FDouyinSave%2Fcompatibility-badge-data%2Fdouyin.json)](https://github.com/NKU100/DouyinSave/actions/workflows/compatibility.yml)
 
-适配徽章显示最近一次适配流程检测到的抖音版本和验证结果。绿色表示该候选通过了运行验证。当前模块的支持范围见[已验证版本列表](compatibility/versions.json)。
+适配徽章显示最近一次适配流程发现的抖音版本和流程结果。固定样本跑静态回归，绿色表示该候选通过了运行验证。当前模块的支持范围见[已验证版本列表](compatibility/versions.json)。
 
 这是一个 LSPosed 模块，使用抖音自带的「保存至相册」按钮保存普通视频。保存的文件使用抖音播放资源，保留作者加在画面里的文字和标识。
 
