@@ -3,8 +3,8 @@
   "label": "构建",
   "message": "通过",
   "color": "brightgreen",
-  "runNumber": 9,
+  "runNumber": 10,
   "runAttempt": 1,
-  "runId": 46429087212,
-  "sha": "118fcd19b74339b454986f49cae9d64e76780e13"
+  "runId": 46429234233,
+  "sha": "3b4a836a5a9719db0f0a606f4f54f5ebd9553c1f"
 }
