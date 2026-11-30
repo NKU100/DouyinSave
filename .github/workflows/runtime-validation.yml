@@ -1,0 +1,63 @@
+name: Validate DouyinSave runtime
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  runtime:
+    if: >-
+      github.repository == 'NKU100/DouyinSave' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'NKU100' &&
+      github.triggering_actor == 'NKU100' &&
+      vars.DOUYINSAVE_AVD_ENABLED == 'true'
+    needs: build
+    runs-on: [self-hosted, douyinsave-avd]
+    timeout-minutes: 25
+    concurrency:
+      group: douyinsave-avd
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: douyinsave-debug
+          path: module
+      - name: Test both supported versions
+        shell: bash
+        run: |
+          set -eu
+          : "${DOUYINSAVE_SMOKE_FIXTURE:?Set the path to the runner fixture JSON}"
+          : "${DOUYIN_SMOKE_410101_APK:?Set the path to the verified Douyin 41.1.0 APK}"
+          : "${DOUYIN_SMOKE_410301_APK:?Set the path to the verified Douyin 41.3.0 APK}"
+          : "${DOUYINSAVE_SMOKE_EVIDENCE_DIR:?Set a persistent evidence directory outside the checkout}"
+          out="$DOUYINSAVE_SMOKE_EVIDENCE_DIR/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if ! mkdir -p "$out" 2>/dev/null; then
+            echo "::error::Cannot create runner evidence directory."
+            exit 1
+          fi
+          result=0
+          for version in 410101 410301; do
+            if [ "$version" = 410101 ]; then
+              apk="$DOUYIN_SMOKE_410101_APK"
+            else
+              apk="$DOUYIN_SMOKE_410301_APK"
+            fi
+            if python3 scripts/smoke.py --fixture "$DOUYINSAVE_SMOKE_FIXTURE" \
+              --version "$version" --host-apk "$apk" --module module/app-debug.apk \
+              --output "$out/$version" >"$out/$version.log" 2>&1; then
+              echo "Douyin $version smoke passed."
+            else
+              echo "::error::Douyin $version smoke failed. See runner diagnostics for this run."
+              result=1
+            fi
+          done
+          exit "$result"

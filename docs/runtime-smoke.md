@@ -26,4 +26,8 @@ python3 scripts/smoke.py --fixture "$DOUYINSAVE_SMOKE_FIXTURE" \
 
 `--output` 使用尚不存在的目录。要在验证前安装抖音，可传入 `--host-apk`。脚本先核对模拟器和屏幕，再执行安装。验证会留下截图、日志、相册状态和解码结果。
 
-GitHub Actions 在推送时运行构建和单元测试。需要运行时冒烟时，在带 `douyinsave-avd` 标签的 runner 上提供 `DOUYINSAVE_SMOKE_FIXTURE`、`DOUYIN_SMOKE_410101_APK` 和 `DOUYIN_SMOKE_410301_APK` 的绝对路径，再手动触发并勾选 `runtime`。配置文件、抖音 APK 和测试视频由运行环境保管。
+GitHub Actions 的 **Build module APK** 在推送到 `main` 或提交面向 `main` 的 PR 时运行单元测试、Lint 和构建，并上传调试 APK。
+
+仓库所有者可从 `main` 手动运行 **Validate DouyinSave runtime**。该流程会先构建本次提交，再把 APK 交给专用 AVD 逐个验证两个抖音版本。准备好带 `douyinsave-avd` 标签的专用 runner 后，将仓库变量 `DOUYINSAVE_AVD_ENABLED` 设为 `true`。在 runner 环境中提供 `DOUYINSAVE_SMOKE_FIXTURE`、`DOUYIN_SMOKE_410101_APK` 和 `DOUYIN_SMOKE_410301_APK` 的绝对路径。
+
+配置文件、抖音 APK 和运行时证据由运行环境保管。Actions 日志只记录每个版本的结果，在 runner 环境中用 `DOUYINSAVE_SMOKE_EVIDENCE_DIR` 指定工作区外的绝对路径，保存详细诊断。

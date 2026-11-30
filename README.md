@@ -6,4 +6,4 @@
 
 Hook 入口通过 APK 的方法签名、下载动作字符串及作品字段定位。适配范围仍由上面的版本列表控制。
 
-开发者可参阅[运行时冒烟说明](docs/runtime-smoke.md)。
+开发者可参阅[运行时冒烟说明](docs/runtime-smoke.md)和[第三方组件声明](THIRD_PARTY_NOTICES.md)。
