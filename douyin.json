@@ -3,10 +3,10 @@
   "label": "抖音适配",
   "message": "41.3.0 · 运行验证未通过",
   "color": "red",
-  "runNumber": 15,
+  "runNumber": 16,
   "runAttempt": 1,
-  "runId": 46438745183,
-  "sha": "0480b63e688edb20e20122ab809a97dca9364201",
+  "runId": 46440745814,
+  "sha": "cae19eac88f8a24645b7684ae741fac6b2183496",
   "versionName": "41.3.0",
   "versionCode": 410301,
   "candidateSha256": "d8078c639268b7f1be56bb42a603fc504708b1261da9cf1a1dbff493465d485f"
