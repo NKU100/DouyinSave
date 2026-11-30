@@ -25,6 +25,7 @@ jobs:
           java-version: '21'
       - uses: android-actions/setup-android@v4
       - run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+      - run: python3 -m unittest scripts.test_compatibility
       - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - uses: actions/upload-artifact@v7
         with:

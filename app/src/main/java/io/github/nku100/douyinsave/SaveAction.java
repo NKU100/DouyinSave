@@ -8,6 +8,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -98,7 +99,7 @@ final class SaveAction {
         try {
             long version = context.getPackageManager().getPackageInfo(DouyinSaveModule.TARGET, 0)
                     .getLongVersionCode();
-            supported = version == 410101 || version == 410301;
+            supported = Arrays.binarySearch(BuildConfig.VERIFIED_DOUYIN_VERSIONS, version) >= 0;
         } catch (PackageManager.NameNotFoundException error) {
             supported = false;
         }

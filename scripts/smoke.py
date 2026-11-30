@@ -338,13 +338,19 @@ class Smoke:
         print(json.dumps(self.report, ensure_ascii=False))
 
 
+def version_code(value):
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", value) or int(value) > 2**31 - 1:
+        raise argparse.ArgumentTypeError("Expected a positive Android versionCode")
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--fixture", required=True, type=Path)
     parser.add_argument("--module", required=True, type=Path)
     parser.add_argument("--host-apk", type=Path)
-    parser.add_argument("--version", required=True, choices=("410101", "410301"))
+    parser.add_argument("--version", required=True, type=version_code)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:

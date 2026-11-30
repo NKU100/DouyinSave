@@ -1,6 +1,12 @@
+import groovy.json.JsonSlurper
+
 plugins {
     alias(libs.plugins.android.app)
 }
+
+val verifiedVersions = (JsonSlurper().parse(rootProject.file("compatibility/versions.json")) as List<*>)
+    .map { version -> (version as Int).also { require(it > 0) } }
+require(verifiedVersions.isNotEmpty() && verifiedVersions == verifiedVersions.distinct().sorted())
 
 android {
     namespace = "io.github.nku100.douyinsave"
@@ -8,12 +14,21 @@ android {
     compileSdkMinor = 2
     buildToolsVersion = "37.0.0"
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "io.github.nku100.douyinsave"
         minSdk = 29
         targetSdk = 37
         versionCode = 3
         versionName = "1.0.2"
+        testInstrumentationRunner = "io.github.nku100.douyinsave.CompatibilityProbe"
+        buildConfigField(
+            "long[]", "VERIFIED_DOUYIN_VERSIONS",
+            verifiedVersions.joinToString(", ", "new long[] {", "}")
+        )
     }
 
     packaging {
