@@ -28,7 +28,7 @@ USER_AGENT = ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
               "Chrome/131.0.0.0 Mobile Safari/537.36")
 MAX_APK = 800 * 1024 * 1024
 CHUNK = 4 * 1024 * 1024
-WORKERS = 12
+WORKERS = 6
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -116,14 +116,14 @@ def discover(page):
     return candidates.pop()
 
 
-def download_chunk(url, offset, size, edge=None):
+def download_chunk(url, offset, size, edges=(None, None, None)):
     end = min(offset + CHUNK, size) - 1
     length = end - offset + 1
     content_range = f"bytes {offset}-{end}/{size}"
     separator = "&" if "?" in url else "?"
     # Some CDN edges cache ranges without varying on the Range header.
     range_url = f"{url}{separator}range={offset}-{end}"
-    for attempt in range(3):
+    for attempt, edge in enumerate(edges):
         try:
             with get(range_url, headers={"Range": f"bytes={offset}-{end}"}, edge=edge) as response:
                 actual = response.headers.get("Content-Range")
@@ -135,9 +135,9 @@ def download_chunk(url, offset, size, edge=None):
                     raise ValueError(f"CDN returned an incomplete range {content_range}")
                 return data
         except (OSError, ValueError, IncompleteRead):
-            if attempt == 2:
+            if attempt == len(edges) - 1:
                 raise
-            time.sleep(attempt + 1)
+            time.sleep(1)
 
 
 def download_stream(url, destination, size, edge):
@@ -153,11 +153,11 @@ def download_stream(url, destination, size, edge):
             raise ValueError(f"Full APK returned {output.tell()} bytes, expected {size}")
 
 
-def download_ranges(url, destination, size, edge):
+def download_ranges(url, destination, size, edges):
     with ThreadPoolExecutor(max_workers=WORKERS) as executor, destination.open("wb") as output:
         for start in range(0, size, WORKERS * CHUNK):
             offsets = range(start, min(start + WORKERS * CHUNK, size), CHUNK)
-            for block in executor.map(lambda offset: download_chunk(url, offset, size, edge), offsets):
+            for block in executor.map(lambda offset: download_chunk(url, offset, size, edges), offsets):
                 output.write(block)
             print(f"Downloaded {output.tell() // (1024 * 1024)} / {size // (1024 * 1024)} MiB", flush=True)
 
@@ -172,7 +172,7 @@ def download(url, destination):
     temporary = destination.with_suffix(".part")
     try:
         try:
-            download_ranges(url, temporary, size, None)
+            download_ranges(url, temporary, size, (None, None))
         except (OSError, ValueError, IncompleteRead) as error:
             print(f"Ranged download failed. Trying the complete APK stream. {error}",
                   file=sys.stderr, flush=True)
@@ -180,15 +180,11 @@ def download(url, destination):
                 download_stream(url, temporary, size, None)
             except (OSError, ValueError, IncompleteRead) as stream_error:
                 print(f"Default CDN route failed: {stream_error}", file=sys.stderr, flush=True)
-                for edge in mainland_edges():
-                    try:
-                        print(f"Trying Tencent CDN edge {edge}", flush=True)
-                        download_ranges(url, temporary, size, edge)
-                        break
-                    except (OSError, ValueError, IncompleteRead) as edge_error:
-                        print(f"CDN edge {edge} failed: {edge_error}", file=sys.stderr, flush=True)
-                else:
-                    raise ValueError("No Tencent CDN route returned the complete APK") from stream_error
+                edges = mainland_edges()
+                if not edges:
+                    raise ValueError("No alternative Tencent CDN edge was found") from stream_error
+                print(f"Retrying incomplete ranges across {len(edges)} Tencent CDN edges", flush=True)
+                download_ranges(url, temporary, size, (*edges, None))
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
