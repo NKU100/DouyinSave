@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
 from scripts.hosted_smoke import onboarding_action
@@ -91,6 +91,26 @@ class NativeShareMenuTest(unittest.TestCase):
 
 
 class LongPressMenuTest(unittest.TestCase):
+    def test_accepts_a_rendered_native_baseline_after_network_retry(self):
+        from scripts.hosted_smoke import HostedSmoke
+        from scripts.smoke import Smoke
+
+        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), Mock(), "unused", "123")
+        smoke.open_home = Mock()
+
+        def observe_menu(*args, **kwargs):
+            if smoke.network_retries:
+                smoke.long_press_entries[smoke.stage] = 0
+            raise RuntimeError("Timed out waiting for native save menu")
+
+        with (patch.object(Smoke, "video_menu", side_effect=observe_menu) as menu,
+              patch("scripts.hosted_smoke.failure_signals", side_effect=[["network_error"], []]),
+              patch("scripts.hosted_smoke.ui_status", return_value={"live_process": True, "exit_reasons": []}),
+              patch("builtins.print")):
+            smoke.video_menu("123", "native")
+        self.assertEqual(menu.call_count, 2)
+        self.assertEqual(smoke.long_press_entries, {"native baseline": 0})
+
     def test_identifies_the_long_press_save_row_and_rejects_duplicates(self):
         from scripts.hosted_smoke import HostedSmoke
 

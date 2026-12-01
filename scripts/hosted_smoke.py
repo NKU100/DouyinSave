@@ -242,10 +242,6 @@ class HostedSmoke(Smoke):
 
     def video_menu(self, aid, name):
         self.stage = f"{name} app startup"
-        self.menu_attempts = 0
-        self.share_panel_attempted = False
-        self.share_panel_requested = False
-        self.share_swipes = 0
         if name != "native":
             # Start a new process after enabling the LSPosed module.
             self.shell("am", "force-stop", HOST)
@@ -259,27 +255,29 @@ class HostedSmoke(Smoke):
             self.shell("am", "force-stop", HOST)
             print("Launching the same video directly after the software-drawn home feed failed to open.", flush=True)
         self.stage = "native baseline" if name == "native" else "module save"
-        try:
-            super().video_menu(aid, name, restart_app=False)
-        except RuntimeError as error:
-            if str(error) != "Timed out waiting for native save menu":
-                raise
-            signals = failure_signals(self)
-            if (self.expect_long_press and name == "native" and not signals
-                    and self.long_press_entries.get(self.stage) == 0):
-                status = ui_status(self)
-                if status.get("live_process") and not status.get("exit_reasons"):
-                    print("Confirmed that the native long-press menu has no save entry.", flush=True)
-                    return
-            if "network_error" not in signals:
-                raise
-            self.network_retries += 1
-            print(f"Retrying the original video detail once after an in-app network error ({name}).", flush=True)
+        for attempt in range(2):
             self.menu_attempts = 0
             self.share_panel_attempted = False
             self.share_panel_requested = False
             self.share_swipes = 0
-            super().video_menu(aid, name, restart_app=False)
+            self.long_press_entries.pop(self.stage, None)
+            try:
+                super().video_menu(aid, name, restart_app=False)
+                return
+            except RuntimeError as error:
+                if str(error) != "Timed out waiting for native save menu":
+                    raise
+                signals = failure_signals(self)
+                if (self.expect_long_press and name == "native" and not signals
+                        and self.long_press_entries.get(self.stage) == 0):
+                    status = ui_status(self)
+                    if status.get("live_process") and not status.get("exit_reasons"):
+                        print("Confirmed that the native long-press menu has no save entry.", flush=True)
+                        return
+                if attempt or "network_error" not in signals:
+                    raise
+                self.network_retries += 1
+                print(f"Retrying the original video detail once after an in-app network error ({name}).", flush=True)
 
     def long_press_evidence(self):
         try:
