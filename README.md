@@ -8,11 +8,13 @@
 
 ## 安装
 
-设备需运行 Android 10 或更高版本，已 Root，并安装支持 API 102 的 LSPosed。调试 APK 可在[构建记录](https://github.com/NKU100/DouyinSave/actions/workflows/build.yml)的产物中获取。
+设备需运行 Android 10 或更高版本，已 Root，并安装支持 API 102 的 LSPosed。正式 APK 可在 [GitHub Releases](https://github.com/NKU100/DouyinSave/releases/latest) 下载。
 
 1. 安装模块 APK。
 2. 在 LSPosed 启用模块，并勾选抖音作用域。
 3. 强行停止抖音，再重新打开。
+
+如果安装时提示签名不一致，请先卸载旧调试版模块，再安装正式版并在 LSPosed 中启用。
 
 ## 使用
 
