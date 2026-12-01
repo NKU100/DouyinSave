@@ -1,16 +1,18 @@
 """Run the existing Douyin save smoke inside ImPad's hosted ReDroid environment."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 from xml.etree import ElementTree
 
-from scripts.smoke import HOST, MODULE, SAVE, Smoke, version_code
+from scripts.smoke import HOST, MANAGER, MODULE, SAVE, Smoke, version_code
 
 MODULE_LABEL = "抖音视频保存"
 AGREEMENTS = ("服务协议", "隐私政策", "个人信息保护", "基础服务数据处理规则")
@@ -18,6 +20,7 @@ CONSENT_BUTTONS = ("同意并继续", "同意并关闭", "同意并进入", "同
 BASIC_MODE = ("基本功能模式", "进入基本功能模式", "不同意但仅使用基本功能模式", "仅使用基本功能")
 SHARE_SAVE = "保存本地"
 SHARE_HEADERS = ("分享给", "分享给朋友")
+LONG_PRESS_ACTIONS = ("清屏播放", "添加至稍后再看", "缓存视频")
 SHARE_ACTIONS = (SHARE_SAVE, "转发到日常", "分享链接", "复制链接", "建群分享", "身边的人", "帮上热门", "生成图片")
 ACTIONS = (SAVE, "分享", *SHARE_HEADERS, *SHARE_ACTIONS, "清屏播放", "添加至稍后再看",
            "缓存视频", "重试", "加载中", "暂时无法播放", "登录", "不感兴趣", "退出基本功能模式")
@@ -30,6 +33,8 @@ class HostedSmoke(Smoke):
     def __init__(self, args, probe, manager, serial, aid):
         super().__init__(args, SimpleNamespace(serial=serial, aid=aid))
         self.probe = probe
+        self.expect_long_press = args.expect_long_press
+        self.long_press_entries = {}
         self.reopen_detail = False
         self.network_retries = 0
         self.menu_attempts = 0
@@ -82,7 +87,10 @@ class HostedSmoke(Smoke):
 
     def module_state(self, enabled):
         if enabled:
-            self.manager.configure_manager(True)
+            if self.expect_long_press:
+                self.enable_manager_module()
+            else:
+                self.manager.configure_manager(True)
 
         def verified():
             state, scope = self.scoped_state()
@@ -93,6 +101,23 @@ class HostedSmoke(Smoke):
         elif self.manager.manager_module_enabled() is not False:
             raise RuntimeError("Fresh hosted device did not start with the module disabled")
         self.report[f"moduleEnabled{'On' if enabled else 'Off'}"] = enabled
+
+    def enable_manager_module(self):
+        self.shell("am", "force-stop", MANAGER)
+        self.shell("am", "start", "-W", "-n", MANAGER + "/.ui.activity.MainActivity", timeout=40)
+        if not self.shell("wm", "size").endswith("720x1280"):
+            raise RuntimeError("The long-press experiment requires the verified 720x1280 Manager layout")
+
+        def manager_in_focus():
+            return f" {MANAGER}/" in self.shell("dumpsys window | grep mCurrentFocus")
+
+        for label, x, y in (("Modules", "270", "1100"), (MODULE_LABEL, "263", "437"),
+                            ("Enable module", "610", "337")):
+            self.report["managerControl"] = label
+            self.wait_for(manager_in_focus, 15, "LSPosed Manager focus")
+            self.shell("input", "tap", x, y)
+            time.sleep(2)
+        self.report["managerControl"] = "confirm enabled app scope"
 
     def handle_onboarding(self, root):
         deny = notification_denial(root)
@@ -133,6 +158,16 @@ class HostedSmoke(Smoke):
         return False
 
     def save_menu_entry(self, root):
+        if self.expect_long_press:
+            labels = visible_actions(root)
+            if not any(label in labels for label in LONG_PRESS_ACTIONS):
+                return None
+            matches = [node for node in self.find(root, SAVE)
+                       if node.get("package") == HOST and node_visible(node)]
+            self.long_press_entries[self.stage] = len(matches)
+            if len(matches) > 1:
+                raise RuntimeError("Long-press menu contains duplicate save entries")
+            return next(iter(matches), None)
         baseline_entry = self.report.get("saveEntries", {}).get("native")
         if baseline_entry != SHARE_SAVE:
             for node in self.find(root, SAVE):
@@ -160,6 +195,8 @@ class HostedSmoke(Smoke):
         labels = visible_actions(root)
         if len(self.menu_snapshots) < 12 and (not self.menu_snapshots or self.menu_snapshots[-1] != labels):
             self.menu_snapshots.append(labels)
+        if self.expect_long_press:
+            return super().reveal_save_menu(root, width, height, x, y)
         if any(label in labels for label in SHARE_HEADERS):
             row = share_action_row(root)
             if row is not None and self.share_swipes < 4:
@@ -170,7 +207,7 @@ class HostedSmoke(Smoke):
                            str(left + span // 7), str(middle_y), "470")
                 self.share_swipes += 1
             return
-        long_press_menu = any(label in labels for label in ("清屏播放", "添加至稍后再看", "缓存视频"))
+        long_press_menu = any(label in labels for label in LONG_PRESS_ACTIONS)
         if self.menu_attempts == 3 and long_press_menu:
             self.share_panel_requested = True
             self.shell("input", "keyevent", "KEYCODE_BACK")
@@ -212,12 +249,29 @@ class HostedSmoke(Smoke):
         if name != "native":
             # Start a new process after enabling the LSPosed module.
             self.shell("am", "force-stop", HOST)
-        self.open_home()
+        try:
+            self.open_home()
+        except RuntimeError:
+            if (name == "native" or not self.expect_long_press
+                    or not self.long_press_evidence()["softwareWindowApplied"]):
+                raise
+            self.report["directDetailFallback"] = True
+            self.shell("am", "force-stop", HOST)
+            print("Launching the same video directly after the software-drawn home feed failed to open.", flush=True)
         self.stage = "native baseline" if name == "native" else "module save"
         try:
             super().video_menu(aid, name, restart_app=False)
         except RuntimeError as error:
-            if str(error) != "Timed out waiting for native save menu" or "network_error" not in failure_signals(self):
+            if str(error) != "Timed out waiting for native save menu":
+                raise
+            signals = failure_signals(self)
+            if (self.expect_long_press and name == "native" and not signals
+                    and self.long_press_entries.get(self.stage) == 0):
+                status = ui_status(self)
+                if status.get("live_process") and not status.get("exit_reasons"):
+                    print("Confirmed that the native long-press menu has no save entry.", flush=True)
+                    return
+            if "network_error" not in signals:
                 raise
             self.network_retries += 1
             print(f"Retrying the original video detail once after an in-app network error ({name}).", flush=True)
@@ -226,6 +280,16 @@ class HostedSmoke(Smoke):
             self.share_panel_requested = False
             self.share_swipes = 0
             super().video_menu(aid, name, restart_app=False)
+
+    def long_press_evidence(self):
+        try:
+            logs = self.tags()
+        except (OSError, subprocess.SubprocessError):
+            logs = ""
+        return {"entryCounts": self.long_press_entries,
+                "hookMatched": "Matched native long-press visibility LPPSaveVideoModule" in logs,
+                "entryRestored": "Restored native long-press save entry" in logs,
+                "softwareWindowApplied": "Test software window " in logs}
 
 
 def labels_of(node):
@@ -405,6 +469,7 @@ def main():
     parser.add_argument("--host-apk", type=Path, required=True)
     parser.add_argument("--module", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--expect-long-press", action="store_true")
     args = parser.parse_args()
     aid = os.environ.get("DOUYINSAVE_SMOKE_AID", "")
     if not re.fullmatch(r"[0-9]{1,24}", aid):
@@ -430,10 +495,21 @@ def main():
         args.output = args.output / "save"
         smoke = HostedSmoke(args, probe, manager, SERIAL, aid)
         smoke.run(args)
-        status.write_text(json.dumps({"result": "passed", "versionCode": int(args.version),
-                                      "saveEntries": smoke.report["saveEntries"],
-                                      "nativeBaseline": smoke.report["nativeBaseline"],
-                                      "duration": smoke.report["duration"]}) + "\n")
+        report = {"result": "passed", "versionCode": int(args.version),
+                  "saveEntries": smoke.report["saveEntries"], "nativeBaseline": smoke.report["nativeBaseline"],
+                  "duration": smoke.report["duration"]}
+        if args.expect_long_press:
+            smoke.stage = "long-press hook verification"
+            evidence = smoke.long_press_evidence()
+            if not evidence["hookMatched"] or not evidence["softwareWindowApplied"]:
+                raise RuntimeError("The hosted smoke did not observe both required hooks")
+            if evidence["entryCounts"].get("native baseline") == 0 and not evidence["entryRestored"]:
+                raise RuntimeError("The native long-press visibility hook did not restore the save entry")
+            with (args.output / "video.mp4").open("rb") as video:
+                report["videoSha256"] = hashlib.file_digest(video, "sha256").hexdigest()
+            report.update(longPress=evidence, ui=ui_status(smoke),
+                          directDetailFallback=bool(smoke.report.get("directDetailFallback")))
+        status.write_text(json.dumps(report) + "\n")
         print(f"Runtime save and video decoding passed for Douyin {args.version}.")
     except Exception as error:
         stage = smoke.stage if smoke else stage + " / " + probe.report["stage"]
@@ -446,7 +522,10 @@ def main():
                                       "onboardingActions": smoke.report.get("onboardingActionCount", 0) if smoke else 0,
                                       "networkRetries": smoke.network_retries if smoke else 0,
                                       "notificationsDenied": bool(smoke and smoke.report.get("notificationsDenied")),
+                                      "managerControl": smoke.report.get("managerControl") if smoke else None,
+                                      "directDetailFallback": bool(smoke and smoke.report.get("directDetailFallback")),
                                       "saveEntries": smoke.report.get("saveEntries", {}) if smoke else {},
+                                      "longPress": smoke.long_press_evidence() if smoke and args.expect_long_press else {},
                                       "network": network_status(smoke) if smoke else {},
                                       "ui": ui_status(smoke) if smoke else {}}) + "\n")
         sys.exit(f"Runtime validation failed at {stage}: {reason[:400]}")

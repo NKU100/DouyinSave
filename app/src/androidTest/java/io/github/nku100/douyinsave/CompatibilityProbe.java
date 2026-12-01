@@ -27,6 +27,7 @@ public final class CompatibilityProbe extends Instrumentation {
             var loader = new DexClassLoader(apk.getAbsolutePath(),
                     context.getCodeCacheDir().getAbsolutePath(), null, context.getClassLoader());
             SaveAction.resolve(apk.getAbsolutePath(), loader);
+            LongPressSaveVisibility.resolve(loader);
             result.putString("stream", "DOUYINSAVE_BINDING_MATCHED\n");
             finish(Activity.RESULT_OK, result);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {

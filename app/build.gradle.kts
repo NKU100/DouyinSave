@@ -18,6 +18,10 @@ android {
         buildConfig = true
     }
 
+    if (providers.gradleProperty("hostedSoftwareDrawing").map(String::toBooleanStrict).orElse(false).get()) {
+        sourceSets.getByName("debug").java.setSrcDirs(listOf("src/hostedSmoke/java"))
+    }
+
     defaultConfig {
         applicationId = "io.github.nku100.douyinsave"
         minSdk = 29

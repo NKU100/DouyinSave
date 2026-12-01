@@ -1,7 +1,10 @@
 package io.github.nku100.douyinsave;
 
+import android.app.Application;
+import android.app.Instrumentation;
 import android.content.Context;
 import android.util.Log;
+import android.view.View;
 
 import java.io.File;
 import java.util.Objects;
@@ -27,6 +30,7 @@ public final class DouyinSaveModule extends XposedModule {
             return;
         }
         attempted = true;
+        SmokeDrawing.install(this);
 
         try {
             var module = Objects.requireNonNull(getModuleApplicationInfo());
@@ -48,8 +52,37 @@ public final class DouyinSaveModule extends XposedModule {
                 return chain.proceed();
             });
             Log.i(TAG, "Matched native save action " + binding.execute.getDeclaringClass().getName());
+            installLongPressVisibility(loader, binding);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             Log.w(TAG, "Native save binding unavailable", error);
+        }
+    }
+
+    private void installLongPressVisibility(ClassLoader loader, SaveAction saveAction) {
+        try {
+            var binding = LongPressSaveVisibility.resolve(loader);
+            var startup = Instrumentation.class.getMethod("callApplicationOnCreate", Application.class);
+            hook(startup).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (chain.getArg(0) instanceof Application app && TARGET.equals(app.getPackageName())
+                        && saveAction.supports(app)) {
+                    hook(binding.visibility).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(call -> {
+                        Object original = call.proceed();
+                        try {
+                            if (binding.canRestore(call.getArg(0), original)) {
+                                Log.i(TAG, "Restored native long-press save entry");
+                                return View.VISIBLE;
+                            }
+                        } catch (ReflectiveOperationException | RuntimeException error) {
+                            Log.w(TAG, "Could not inspect the native long-press video", error);
+                        }
+                        return original;
+                    });
+                    Log.i(TAG, "Matched native long-press visibility LPPSaveVideoModule");
+                }
+                return chain.proceed();
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            Log.w(TAG, "Could not match native long-press visibility", error);
         }
     }
 }

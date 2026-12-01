@@ -95,7 +95,7 @@ final class SaveAction {
         return new Video(aid, Collections.unmodifiableList(new ArrayList<>(urls)));
     }
 
-    private boolean supports(Context context) {
+    boolean supports(Context context) {
         Boolean cached = supported;
         if (cached != null) {
             return cached;

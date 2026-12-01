@@ -28,11 +28,13 @@ python3 scripts/smoke.py --fixture "$DOUYINSAVE_SMOKE_FIXTURE" \
 
 ## CI 分工
 
-**Build module APK** 运行单元测试、Lint 和打包，并使用生成的模块 APK 对 `compatibility/regression.json` 中的固定样本跑静态回归。静态探针和 LSPosed 模块调用同一个生产入口 `SaveAction.resolve`，检查 APK 中的入口和字段能否绑定。云端使用记录了下载地址的样本，并校验签名、版本号和 SHA-256。只有本地存档的样本也可通过 `python3 -m scripts.regression --local-apks <目录> --build-tools <Android Build Tools 目录> --output <目录>` 准备，文件名为 `douyin-<versionCode>.apk`。
+**Build module APK** 运行单元测试、Lint 和打包，并使用生成的模块 APK 对 `compatibility/regression.json` 中的固定样本跑静态回归。静态探针和 LSPosed 模块共用 `SaveAction.resolve` 和 `LongPressSaveVisibility.resolve`，检查保存操作和长按菜单能否绑定。云端使用记录了下载地址的样本，并校验签名、版本号和 SHA-256。只有本地存档的样本也可通过 `python3 -m scripts.regression --local-apks <目录> --build-tools <Android Build Tools 目录> --output <目录>` 准备，文件名为 `douyin-<versionCode>.apk`。
 
 **Check Douyin compatibility** 每天从[抖音官方下载入口](https://d.toutiao.com/mGFG?apk=1)检查版本，下载失败时改查[应用宝](https://sj.qq.com/appdetail/com.ss.android.ugc.aweme)。手动运行时可以指定精确的官方或应用宝 CDN 下载地址。
 
 发现新版本时，工作流在本次构建里临时启用候选版本，然后对旧样本做回归。回归通过后，共用的运行验证工作流使用同一份模块产物，以及 SHA-256 一致的候选抖音 APK，执行原生保存全链路。要手动重跑已支持版本的运行验证，可在 **Check Douyin compatibility** 勾选 `verify_runtime`。
+
+适配流程通过 `-PhostedSoftwareDrawing=true` 为 debug 包选择 `src/hostedSmoke` 的软件绘制实现。该实现仅用于 ReDroid。公开构建的 debug APK 和 release APK 都使用空实现，构建会检查各产物的 DEX。适配徽章的运行结果来自 ReDroid 冒烟包。
 
 云端使用 GitHub 托管的 ARM64 runner，复用 ImPad 固定提交的 ReDroid、Magisk 和 LSPosed 启动代码，以及 Manager 的 UI 自动化。每次验证新建一次性 Android 环境，无需注册专用 runner。仓库 Secret `DOUYINSAVE_SMOKE_AID` 提供公开测试视频。默认使用基本功能模式，只有经授权并设置 `DOUYINSAVE_CI_CONSENT=true` 才在该测试环境同意首次启动协议。验证全程不登录。详细日志、截图和视频保存在运行环境中，公开产物只包含运行结论及诊断阶段。
 

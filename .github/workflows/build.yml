@@ -12,6 +12,10 @@ on:
         description: Run-local artifact containing the signed APK report for a new candidate
         type: string
         default: ''
+      hosted_software_drawing:
+        description: Enable software drawing in the disposable ReDroid smoke APK
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,7 +44,31 @@ jobs:
       - name: Enable the candidate in this build
         if: inputs.candidate_report
         run: python3 scripts/compatibility.py add-version --report build/candidate-input/candidate.json
-      - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Build the debug and release variants
+        env:
+          HOSTED_SOFTWARE_DRAWING: ${{ inputs.hosted_software_drawing || false }}
+        run: |
+          ./gradlew --no-daemon -PhostedSoftwareDrawing="$HOSTED_SOFTWARE_DRAWING" \
+            :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+      - name: Verify software drawing is isolated from release
+        env:
+          HOSTED_SOFTWARE_DRAWING: ${{ inputs.hosted_software_drawing || false }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from zipfile import ZipFile
+
+          root = 'app/build/outputs/apk'
+          for variant, name, expected in (
+              ('debug', 'app-debug.apk', os.environ['HOSTED_SOFTWARE_DRAWING'] == 'true'),
+              ('release', 'app-release-unsigned.apk', False),
+          ):
+              with ZipFile(f'{root}/{variant}/{name}') as apk:
+                  found = any(b'Test software window ' in apk.read(file) for file in apk.namelist()
+                              if file.startswith('classes') and file.endswith('.dex'))
+              if found != expected:
+                  raise SystemExit(f'Unexpected software drawing code in {variant} APK')
+          PY
       - uses: actions/upload-artifact@v7
         with:
           name: douyinsave-debug

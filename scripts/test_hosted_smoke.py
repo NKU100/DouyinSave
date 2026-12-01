@@ -76,7 +76,7 @@ class NativeShareMenuTest(unittest.TestCase):
                       visible="true" clickable="true" enabled="true" bounds="[709,948][720,1118]"/>
             </node>
         </hierarchy>''')
-        smoke = HostedSmoke(Mock(output=Mock()), Mock(), Mock(), "unused", "123")
+        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=False), Mock(), Mock(), "unused", "123")
         smoke.shell = Mock()
         self.assertIsNone(smoke.save_menu_entry(root))
         smoke.reveal_save_menu(root, 720, 1280, "316", "716")
@@ -88,6 +88,29 @@ class NativeShareMenuTest(unittest.TestCase):
 
         root.remove(root[0])
         self.assertIsNone(smoke.save_menu_entry(root))
+
+
+class LongPressMenuTest(unittest.TestCase):
+    def test_identifies_the_long_press_save_row_and_rejects_duplicates(self):
+        from scripts.hosted_smoke import HostedSmoke
+
+        root = ElementTree.fromstring('''<hierarchy>
+            <node package="com.ss.android.ugc.aweme" text="清屏播放"/>
+            <node package="com.ss.android.ugc.aweme" text="保存至相册" visible="false"/>
+            <node package="com.ss.android.ugc.aweme" text="保存本地"/>
+        </hierarchy>''')
+        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), Mock(), "unused", "123")
+        smoke.stage = "native baseline"
+        self.assertIsNone(smoke.save_menu_entry(root))
+        self.assertEqual(smoke.long_press_entries, {"native baseline": 0})
+
+        smoke.stage = "module save"
+        root[1].set("visible", "true")
+        self.assertIs(smoke.save_menu_entry(root), root[1])
+        self.assertEqual(smoke.long_press_entries["module save"], 1)
+        root.append(ElementTree.fromstring(ElementTree.tostring(root[1])))
+        with self.assertRaisesRegex(RuntimeError, "duplicate save entries"):
+            smoke.save_menu_entry(root)
 
 
 class CrashEvidenceTest(unittest.TestCase):

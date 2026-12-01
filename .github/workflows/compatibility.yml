@@ -73,6 +73,7 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       candidate_report: ${{ needs.candidate.outputs.newer == 'true' && needs.candidate.outputs.report || '' }}
+      hosted_software_drawing: true
 
   runtime:
     needs: [candidate, build]
