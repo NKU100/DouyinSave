@@ -8,6 +8,7 @@ import android.view.View;
 
 import java.io.File;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -62,22 +63,27 @@ public final class DouyinSaveModule extends XposedModule {
         try {
             var binding = LongPressSaveVisibility.resolve(loader);
             var startup = Instrumentation.class.getMethod("callApplicationOnCreate", Application.class);
+            var installed = new AtomicBoolean();
             hook(startup).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 if (chain.getArg(0) instanceof Application app && TARGET.equals(app.getPackageName())
-                        && saveAction.supports(app)) {
-                    hook(binding.visibility).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(call -> {
-                        Object original = call.proceed();
-                        try {
-                            if (binding.canRestore(call.getArg(0), original)) {
-                                Log.i(TAG, "Restored native long-press save entry");
-                                return View.VISIBLE;
+                        && saveAction.supports(app) && installed.compareAndSet(false, true)) {
+                    try {
+                        hook(binding.visibility).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(call -> {
+                            Object original = call.proceed();
+                            try {
+                                if (binding.canRestore(call.getArg(0), original)) {
+                                    Log.i(TAG, "Restored native long-press save entry");
+                                    return View.VISIBLE;
+                                }
+                            } catch (ReflectiveOperationException | RuntimeException error) {
+                                Log.w(TAG, "Could not inspect the native long-press video", error);
                             }
-                        } catch (ReflectiveOperationException | RuntimeException error) {
-                            Log.w(TAG, "Could not inspect the native long-press video", error);
-                        }
-                        return original;
-                    });
-                    Log.i(TAG, "Matched native long-press visibility LPPSaveVideoModule");
+                            return original;
+                        });
+                        Log.i(TAG, "Matched native long-press visibility LPPSaveVideoModule");
+                    } catch (RuntimeException | LinkageError error) {
+                        Log.w(TAG, "Could not install the native long-press visibility hook", error);
+                    }
                 }
                 return chain.proceed();
             });
