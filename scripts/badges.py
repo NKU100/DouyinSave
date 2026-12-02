@@ -84,6 +84,12 @@ def appearance(run, evidence, jobs):
         return "固定样本回归未完成", "lightgrey"
     if runtime == "success":
         return "运行通过", "brightgreen"
+    acceptance = jobs.get("acceptance", {})
+    if (runtime in {None, "skipped"} and acceptance.get("conclusion") == "success"
+            and evidence["verified"] == "true"
+            and any(step["name"] == "Confirm reusable runtime acceptance"
+                    and step["conclusion"] == "success" for step in acceptance.get("steps", []))):
+        return "已兼容", "brightgreen"
     if evidence["newer"] == "true":
         return "待运行验证", "yellow"
     if evidence["verified"] == "true":

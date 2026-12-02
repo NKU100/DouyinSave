@@ -12,6 +12,9 @@ on:
       apk_sha256:
         type: string
         required: true
+      acceptance_key:
+        type: string
+        required: true
       publish_patch:
         type: boolean
         default: false
@@ -102,3 +105,9 @@ jobs:
           path: build/runtime/verified-versions.patch
           if-no-files-found: error
           overwrite: true
+      - name: Store successful runtime acceptance
+        if: "!inputs.publish_patch"
+        uses: actions/cache/save@v5
+        with:
+          path: build/runtime/evidence/status.json
+          key: ${{ inputs.acceptance_key }}

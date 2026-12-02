@@ -41,6 +41,17 @@ class BadgeTest(unittest.TestCase):
         self.jobs["smoke"]["conclusion"] = "success"
         self.assertEqual(badges.appearance(self.run, self.report, self.jobs)[1], "lightgrey")
 
+    def test_reuse_requires_confirmed_evidence_and_current_static_success(self):
+        self.report.update(newer="false", verified="true")
+        step = {"name": "Confirm reusable runtime acceptance", "conclusion": "success"}
+        self.jobs["acceptance"] = {"conclusion": "success", "steps": [step]}
+        self.assertEqual(badges.appearance(self.run, self.report, self.jobs), ("已兼容", "brightgreen"))
+        step["conclusion"] = "skipped"
+        self.assertEqual(badges.appearance(self.run, self.report, self.jobs)[1], "blue")
+        step["conclusion"] = "success"
+        self.jobs["static"]["conclusion"] = "failure"
+        self.assertEqual(badges.appearance(self.run, self.report, self.jobs)[1], "red")
+
     def test_download_failure_does_not_invent_a_version(self):
         self.run["conclusion"] = "failure"
         self.jobs["candidate"]["steps"] = [

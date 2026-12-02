@@ -32,7 +32,9 @@ python3 scripts/smoke.py --fixture "$DOUYINSAVE_SMOKE_FIXTURE" \
 
 **Check Douyin compatibility** 每天从[抖音官方下载入口](https://d.toutiao.com/mGFG?apk=1)检查版本，下载失败时改查[应用宝](https://sj.qq.com/appdetail/com.ss.android.ugc.aweme)。手动运行时可以指定精确的官方或应用宝 CDN 下载地址。
 
-发现新版本时，工作流在本次构建里临时启用候选版本，然后对旧样本做回归。回归通过后，共用的运行验证工作流使用同一份模块产物，以及 SHA-256 一致的候选抖音 APK，执行原生保存全链路。要手动重跑已支持版本的运行验证，可在 **Check Douyin compatibility** 勾选 `verify_runtime`。
+发现新版本时，工作流在本次构建里临时启用候选版本，然后对旧样本做回归。回归通过后，共用的运行验证工作流使用同一份模块产物，以及 SHA-256 一致的候选抖音 APK，执行原生保存全链路。
+
+已支持的 APK 通过本轮固定样本回归后，可以复用此前成功的运行记录。记录同时匹配 APK 版本、SHA-256、模块及验证代码、首次启动模式。匹配时徽章显示「已兼容」，缓存缺失或输入变化时重新跑运行验证。手动勾选 `verify_runtime` 会强制重跑。
 
 适配流程通过 `-PhostedSoftwareDrawing=true` 为 debug 包选择 `src/hostedSmoke` 的软件绘制实现。该实现仅用于 ReDroid。公开构建的 debug APK 和 release APK 都使用空实现，构建会检查各产物的 DEX。适配徽章的运行结果来自 ReDroid 冒烟包。
 
