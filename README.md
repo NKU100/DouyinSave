@@ -1,6 +1,6 @@
 # 抖音视频保存
 
-[![LSPosed 仓库](https://img.shields.io/badge/LSPosed-%E6%A8%A1%E5%9D%97%E4%BB%93%E5%BA%93-blue)](https://github.com/Xposed-Modules-Repo/io.github.nku100.douyinsave) [![最新版](https://img.shields.io/github/v/release/NKU100/DouyinSave?label=%E6%9C%80%E6%96%B0%E7%89%88)](https://github.com/NKU100/DouyinSave/releases/latest)
+[![LSPosed 仓库](https://img.shields.io/badge/LSPosed-%E6%A8%A1%E5%9D%97%E4%BB%93%E5%BA%93-blue)](https://github.com/Xposed-Modules-Repo/io.github.nku100.douyinsave) [![最新版](https://img.shields.io/github/v/release/NKU100/DouyinSave?label=%E6%9C%80%E6%96%B0%E7%89%88)](https://github.com/NKU100/DouyinSave/releases/latest) [![许可证](https://img.shields.io/github/license/NKU100/DouyinSave)](https://github.com/NKU100/DouyinSave/blob/main/LICENSE)
 
 [![构建](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FNKU100%2FDouyinSave%2Fbuild-badge-data%2Fbuild.json)](https://github.com/NKU100/DouyinSave/actions/workflows/build.yml) [![抖音适配](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FNKU100%2FDouyinSave%2Fcompatibility-badge-data%2Fdouyin.json)](https://github.com/NKU100/DouyinSave/actions/workflows/compatibility.yml)
 
