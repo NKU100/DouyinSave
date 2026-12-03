@@ -32,12 +32,12 @@ python3 scripts/smoke.py --fixture "$DOUYINSAVE_SMOKE_FIXTURE" \
 
 **Check Douyin compatibility** 每天从[抖音官方下载入口](https://d.toutiao.com/mGFG?apk=1)检查版本，下载失败时改查[应用宝](https://sj.qq.com/appdetail/com.ss.android.ugc.aweme)。手动运行时可以指定精确的官方或应用宝 CDN 下载地址。
 
-发现新版本时，工作流在本次构建里临时启用候选版本，然后对旧样本做回归。回归通过后，共用的运行验证工作流使用同一份模块产物，以及 SHA-256 一致的候选抖音 APK，执行原生保存全链路。
+模块在运行时尝试唯一匹配保存操作，并校验方法和字段的结构。匹配成功即可启用，匹配失败时沿用抖音原有行为。CI 使用同一套匹配逻辑对历史样本做静态回归，然后在候选 APK 上验证原生保存全链路，无需在构建中预先写入候选版本。
 
-已支持的 APK 通过本轮固定样本回归后，可以复用此前成功的运行记录。记录同时匹配 APK 版本、SHA-256、模块及验证代码、首次启动模式。匹配时徽章显示「已兼容」，缓存缺失或输入变化时重新跑运行验证。手动勾选 `verify_runtime` 会强制重跑。
+通过本轮固定样本回归后，工作流可以复用 `compatibility/acceptance/` 中记录的运行验收。记录同时匹配 APK 版本、SHA-256、模块及验证代码、首次启动模式。匹配时徽章显示「已兼容」，缺少记录或输入变化时重新跑运行验证。手动指定 APK 或勾选 `verify_runtime` 会强制重跑。
 
 适配流程通过 `-PhostedSoftwareDrawing=true` 为 debug 包选择 `src/hostedSmoke` 的软件绘制实现。该实现仅用于 ReDroid。公开构建的 debug APK 和 release APK 都使用空实现，构建会检查各产物的 DEX。适配徽章的运行结果来自 ReDroid 冒烟包。
 
 云端使用 GitHub 托管的 ARM64 runner，复用 ImPad 固定提交的 ReDroid、Magisk 和 LSPosed 启动代码，以及 Manager 的 UI 自动化。每次验证新建一次性 Android 环境，无需注册专用 runner。仓库 Secret `DOUYINSAVE_SMOKE_AID` 提供公开测试视频。默认使用基本功能模式，只有经授权并设置 `DOUYINSAVE_CI_CONSENT=true` 才在该测试环境同意首次启动协议。验证全程不登录。详细日志、截图和视频保存在运行环境中，公开产物只包含运行结论及诊断阶段。
 
-新版通过运行验证后，`douyinsave-verified-<versionCode>` 产物提供一份同时更新支持列表和固定回归样本的补丁。维护者可从当前 `main` 应用补丁并提交。
+定时任务或仓库所有者手动查新通过运行验证后，工作流会把验收记录和新增的固定回归样本登记到 `main`，并在运行摘要中给出提交链接。手动指定 APK 时，验收结果保留在该次运行中。已验收版本清单供 CI 使用。

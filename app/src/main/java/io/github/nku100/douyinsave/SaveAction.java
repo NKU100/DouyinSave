@@ -1,14 +1,10 @@
 package io.github.nku100.douyinsave;
 
-import android.content.Context;
-import android.content.pm.PackageManager;
-
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URI;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,7 +22,6 @@ final class SaveAction {
     private final Method video;
     private final Method urlList;
     private final List<Field> addresses;
-    private volatile Boolean supported;
 
     record Video(String id, List<String> urls) {}
 
@@ -65,10 +60,7 @@ final class SaveAction {
         addresses = Collections.unmodifiableList(fields);
     }
 
-    Video read(Context context, Object action) throws ReflectiveOperationException {
-        if (context == null || !supports(context)) {
-            return null;
-        }
+    Video read(Object action) throws ReflectiveOperationException {
         Object entry = source.get(action);
         if (!"long_press_download".equals(entry) && !"click_download_icon".equals(entry)) {
             return null;
@@ -93,21 +85,6 @@ final class SaveAction {
             }
         }
         return new Video(aid, Collections.unmodifiableList(new ArrayList<>(urls)));
-    }
-
-    boolean supports(Context context) {
-        Boolean cached = supported;
-        if (cached != null) {
-            return cached;
-        }
-        try {
-            long version = context.getPackageManager().getPackageInfo(DouyinSaveModule.TARGET, 0)
-                    .getLongVersionCode();
-            supported = Arrays.binarySearch(BuildConfig.VERIFIED_DOUYIN_VERSIONS, version) >= 0;
-        } catch (PackageManager.NameNotFoundException error) {
-            supported = false;
-        }
-        return supported;
     }
 
     private static boolean isHttps(String url) {

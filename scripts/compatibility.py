@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Discover a signed Douyin APK and prepare the version-list change for a candidate."""
+"""Discover and verify a signed Douyin APK."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -242,8 +242,8 @@ def verify(apk, build_tools):
     return {"version_code": int(code), "version_name": name, "sha256": digest(apk)}
 
 
-def supported_versions():
-    versions = json.loads(VERSIONS.read_text())
+def supported_versions(path=None):
+    versions = json.loads((path or VERSIONS).read_text())
     if (not isinstance(versions, list) or not versions
             or any(type(version) is not int or not 0 < version < 2**31 for version in versions)
             or sorted(set(versions)) != versions):
@@ -262,28 +262,8 @@ def main():
     source.add_argument("--url", help="Use an exact publisher or Tencent App Store CDN URL")
     inspect_apk.add_argument("--expected-sha256")
     inspect_apk.add_argument("--report", type=Path, required=True)
-    add = subparsers.add_parser("add-version")
-    add.add_argument("--report", type=Path, required=True)
-    add.add_argument("--record-regression", action="store_true")
     args = parser.parse_args()
     versions = supported_versions()
-    if args.command == "add-version":
-        report = json.loads(args.report.read_text())
-        code = report["version_code"]
-        if type(code) is not int or not max(versions) < code < 2**31:
-            raise ValueError("Candidate version must be newer than the verified baseline")
-        if args.record_regression:
-            url = validate_url(report["url"])
-            if not re.fullmatch(r"[0-9a-f]{64}", report["sha256"]):
-                raise ValueError("Candidate report lacks a verified SHA-256")
-            regression = VERSIONS.with_name("regression.json")
-            fixtures = json.loads(regression.read_text())
-            if [fixture["version_code"] for fixture in fixtures] != versions:
-                raise ValueError("Regression fixtures must match the verified version list")
-            fixtures.append({"version_code": code, "sha256": report["sha256"], "url": url})
-            regression.write_text(json.dumps(fixtures, indent=2) + "\n")
-        VERSIONS.write_text(json.dumps([*versions, code], indent=2) + "\n")
-        return
 
     url = args.url
     if args.download:

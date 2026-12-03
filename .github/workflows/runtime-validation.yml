@@ -12,12 +12,6 @@ on:
       apk_sha256:
         type: string
         required: true
-      acceptance_key:
-        type: string
-        required: true
-      publish_patch:
-        type: boolean
-        default: false
     secrets:
       DOUYINSAVE_SMOKE_AID:
         required: true
@@ -61,7 +55,6 @@ jobs:
       - name: Verify the exact candidate APK
         run: |
           python3 - <<'PYCODE'
-          import json
           import os
           from pathlib import Path
           from scripts.compatibility import download, digest
@@ -71,9 +64,6 @@ jobs:
           sha256 = digest(apk)
           if sha256 != os.environ['APK_SHA256']:
               raise SystemExit('Hosted APK differs from the signed candidate')
-          Path('build/runtime/candidate.json').write_text(json.dumps({
-              'version_code': int(os.environ['VERSION']), 'sha256': sha256, 'url': url,
-          }))
           PYCODE
       - name: Smoke-test the exact candidate on native ARM64
         env:
@@ -91,23 +81,3 @@ jobs:
           name: douyinsave-runtime-status-${{ github.run_attempt }}
           path: build/runtime/evidence/status.json
           if-no-files-found: ignore
-      - name: Prepare the verified version and regression patch
-        if: inputs.publish_patch
-        run: |
-          python3 scripts/compatibility.py add-version --record-regression --report build/runtime/candidate.json
-          git diff -- compatibility/versions.json compatibility/regression.json > build/runtime/verified-versions.patch
-          test -s build/runtime/verified-versions.patch
-      - name: Publish smoke-verified version patch
-        if: inputs.publish_patch
-        uses: actions/upload-artifact@v7
-        with:
-          name: douyinsave-verified-${{ inputs.version_code }}
-          path: build/runtime/verified-versions.patch
-          if-no-files-found: error
-          overwrite: true
-      - name: Store successful runtime acceptance
-        if: "!inputs.publish_patch"
-        uses: actions/cache/save@v5
-        with:
-          path: build/runtime/evidence/status.json
-          key: ${{ inputs.acceptance_key }}

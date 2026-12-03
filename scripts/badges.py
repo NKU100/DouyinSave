@@ -76,6 +76,8 @@ def appearance(run, evidence, jobs):
         return "运行验证未通过", "red"
     if regression == "failure":
         return "固定样本回归失败", "red"
+    if jobs.get("register", {}).get("conclusion") == "failure":
+        return "运行通过，登记失败", "yellow"
     if not evidence:
         return "缺少验证记录", "lightgrey"
     if conclusion == "failure":

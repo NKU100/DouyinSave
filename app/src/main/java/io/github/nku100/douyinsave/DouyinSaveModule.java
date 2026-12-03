@@ -41,11 +41,12 @@ public final class DouyinSaveModule extends XposedModule {
             var writer = new VideoSaver();
             hook(binding.execute).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 try {
-                    Context context = (Context) chain.getArg(0);
-                    var video = binding.read(context, chain.getThisObject());
-                    if (video != null) {
-                        writer.save(context.getApplicationContext(), video);
-                        return null;
+                    if (chain.getArg(0) instanceof Context context) {
+                        var video = binding.read(chain.getThisObject());
+                        if (video != null) {
+                            writer.save(context.getApplicationContext(), video);
+                            return null;
+                        }
                     }
                 } catch (ReflectiveOperationException | RuntimeException error) {
                     Log.w(TAG, "Could not read native video save action", error);
@@ -53,20 +54,20 @@ public final class DouyinSaveModule extends XposedModule {
                 return chain.proceed();
             });
             Log.i(TAG, "Matched native save action " + binding.execute.getDeclaringClass().getName());
-            installLongPressVisibility(loader, binding);
+            installLongPressVisibility(loader);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             Log.w(TAG, "Native save binding unavailable", error);
         }
     }
 
-    private void installLongPressVisibility(ClassLoader loader, SaveAction saveAction) {
+    private void installLongPressVisibility(ClassLoader loader) {
         try {
             var binding = LongPressSaveVisibility.resolve(loader);
             var startup = Instrumentation.class.getMethod("callApplicationOnCreate", Application.class);
             var installed = new AtomicBoolean();
             hook(startup).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 if (chain.getArg(0) instanceof Application app && TARGET.equals(app.getPackageName())
-                        && saveAction.supports(app) && installed.compareAndSet(false, true)) {
+                        && installed.compareAndSet(false, true)) {
                     try {
                         hook(binding.visibility).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(call -> {
                             Object original = call.proceed();

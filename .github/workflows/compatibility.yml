@@ -34,9 +34,6 @@ jobs:
       version_name: ${{ steps.apk.outputs.version_name }}
       url: ${{ steps.apk.outputs.url }}
       sha256: ${{ steps.apk.outputs.sha256 }}
-      newer: ${{ steps.apk.outputs.newer }}
-      verified: ${{ steps.apk.outputs.verified }}
-      report: douyinsave-badge-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -72,7 +69,6 @@ jobs:
     needs: candidate
     uses: ./.github/workflows/build.yml
     with:
-      candidate_report: ${{ needs.candidate.outputs.newer == 'true' && needs.candidate.outputs.report || '' }}
       hosted_software_drawing: true
 
   acceptance:
@@ -83,8 +79,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      key: ${{ steps.identity.outputs.key }}
-      reused: ${{ steps.reuse.outcome == 'success' }}
+      fingerprint: ${{ steps.identity.outputs.fingerprint }}
+      reused: ${{ steps.reuse.outputs.reused }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -92,43 +88,89 @@ jobs:
       - name: Identify the exact runtime inputs
         id: identity
         env:
-          VERSION: ${{ needs.candidate.outputs.version }}
-          APK_SHA256: ${{ needs.candidate.outputs.sha256 }}
           CONSENT: ${{ vars.DOUYINSAVE_CI_CONSENT }}
-          RUNTIME_SHA256: ${{ hashFiles('app/src/**', 'app/build.gradle.kts', '*.gradle.kts', 'gradle/**', 'gradle.properties', 'gradlew', 'compatibility/versions.json', 'scripts/compatibility.py', 'scripts/hosted_smoke.py', 'scripts/smoke.py', 'scripts/RuntimeNetworkProbe.java', '.github/workflows/build.yml', '.github/workflows/runtime-validation.yml') }}
+          RUNTIME_SHA256: ${{ hashFiles('app/src/**', 'app/build.gradle.kts', '*.gradle.kts', 'gradle/**', 'gradle.properties', 'gradlew', 'scripts/compatibility.py', 'scripts/hosted_smoke.py', 'scripts/smoke.py', 'scripts/RuntimeNetworkProbe.java', '.github/workflows/build.yml', '.github/workflows/runtime-validation.yml') }}
         run: |
-          [[ "$VERSION" =~ ^[0-9]+$ && "$APK_SHA256" =~ ^[0-9a-f]{64}$ && "$RUNTIME_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          printf 'key=douyinsave-runtime-v1-%s-%s-%s-%s\n' \
-            "$VERSION" "$APK_SHA256" "$RUNTIME_SHA256" "$([[ "$CONSENT" == true ]] && echo consent || echo basic)" >> "$GITHUB_OUTPUT"
-      - name: Look up previous runtime acceptance
-        id: cached
-        if: needs.candidate.outputs.verified == 'true' && !inputs.verify_runtime
-        uses: actions/cache/restore@v5
+          [[ "$RUNTIME_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          fingerprint=$(printf '%s\n' "$RUNTIME_SHA256" "$([[ "$CONSENT" == true ]] && echo consent || echo basic)" | sha256sum)
+          echo "fingerprint=${fingerprint%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        if: inputs.apk_url == '' && !inputs.verify_runtime
         with:
-          path: build/runtime/evidence/status.json
-          key: ${{ steps.identity.outputs.key }}
-      - name: Confirm reusable runtime acceptance
+          name: douyinsave-badge-${{ github.run_attempt }}
+          path: build/compatibility
+      - name: Look up registered runtime acceptance
         id: reuse
-        if: steps.cached.outputs.cache-hit == 'true'
+        if: inputs.apk_url == '' && !inputs.verify_runtime
         env:
-          VERSION: ${{ needs.candidate.outputs.version }}
+          FINGERPRINT: ${{ steps.identity.outputs.fingerprint }}
         run: |
-          jq -e --argjson version "$VERSION" 'select(.result == "passed" and .versionCode == $version and
-            .longPress.hookMatched == true and .longPress.entryCounts["module save"] == 1 and
-            (.videoSha256 | test("^[0-9a-f]{64}$")))' build/runtime/evidence/status.json
+          result=0
+          python3 -m scripts.acceptance --candidate build/compatibility/candidate.json --fingerprint "$FINGERPRINT" || result=$?
+          if [[ "$result" == 0 ]]; then
+            echo 'reused=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$result" != 3 ]]; then
+            exit "$result"
+          fi
+      - name: Confirm reusable runtime acceptance
+        if: steps.reuse.outputs.reused == 'true'
+        run: echo '已复用同一 APK 的运行时验收记录，静态回归通过。' >> "$GITHUB_STEP_SUMMARY"
 
   runtime:
     needs: [candidate, acceptance]
-    if: >-
-      needs.acceptance.outputs.reused != 'true' &&
-      (needs.candidate.outputs.newer == 'true' ||
-       needs.candidate.outputs.verified == 'true')
+    if: needs.acceptance.outputs.reused != 'true'
     uses: ./.github/workflows/runtime-validation.yml
     with:
       version_code: ${{ needs.candidate.outputs.version }}
       apk_url: ${{ needs.candidate.outputs.url }}
       apk_sha256: ${{ needs.candidate.outputs.sha256 }}
-      acceptance_key: ${{ needs.acceptance.outputs.key }}
-      publish_patch: ${{ needs.candidate.outputs.newer == 'true' }}
     secrets:
       DOUYINSAVE_SMOKE_AID: ${{ secrets.DOUYINSAVE_SMOKE_AID }}
+
+  register:
+    needs: [candidate, acceptance, runtime]
+    if: >-
+      github.repository == 'NKU100/DouyinSave' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.actor == 'NKU100' && github.triggering_actor == 'NKU100' &&
+      inputs.apk_url == '' && needs.runtime.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: douyinsave-badge-${{ github.run_attempt }}
+          path: build/compatibility
+      - uses: actions/download-artifact@v8
+        with:
+          name: douyinsave-runtime-status-${{ github.run_attempt }}
+          path: build/runtime/evidence
+      - name: Register verified acceptance on main
+        env:
+          FINGERPRINT: ${{ needs.acceptance.outputs.fingerprint }}
+          VERSION: ${{ needs.candidate.outputs.version_name }}
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          if [[ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]]; then
+            echo '验收通过，但 main 已更新。本次暂缓登记。' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          python3 -m scripts.acceptance --candidate build/compatibility/candidate.json \
+            --fingerprint "$FINGERPRINT" --status build/runtime/evidence/status.json \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+          git add -- compatibility/versions.json compatibility/regression.json compatibility/acceptance/
+          if git diff --cached --quiet; then
+            echo "抖音 $VERSION 的验收记录已存在。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Record Douyin $VERSION runtime acceptance"
+          git push origin HEAD:refs/heads/main
+          printf '抖音 %s 已通过运行时验证，验收记录已登记到 main。\n\n[登记提交](%s/%s/commit/%s)\n' \
+            "$VERSION" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"

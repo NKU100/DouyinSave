@@ -8,10 +8,6 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
-      candidate_report:
-        description: Run-local artifact containing the signed APK report for a new candidate
-        type: string
-        default: ''
       hosted_software_drawing:
         description: Enable software drawing in the disposable ReDroid smoke APK
         type: boolean
@@ -36,14 +32,6 @@ jobs:
       - uses: android-actions/setup-android@v4
       - run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
-      - uses: actions/download-artifact@v8
-        if: inputs.candidate_report
-        with:
-          name: ${{ inputs.candidate_report }}
-          path: build/candidate-input
-      - name: Enable the candidate in this build
-        if: inputs.candidate_report
-        run: python3 scripts/compatibility.py add-version --report build/candidate-input/candidate.json
       - name: Build the debug and release variants
         env:
           HOSTED_SOFTWARE_DRAWING: ${{ inputs.hosted_software_drawing || false }}
