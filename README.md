@@ -31,4 +31,8 @@
 
 反馈时请附上抖音版本、模块版本、Android 版本和具体现象。 [GitHub Issues](https://github.com/NKU100/DouyinSave/issues)
 
-[运行时验证说明](https://github.com/NKU100/DouyinSave/blob/main/docs/runtime-smoke.md) · [第三方组件声明](https://github.com/NKU100/DouyinSave/blob/main/THIRD_PARTY_NOTICES.md)
+## 许可证
+
+DouyinSave 自有代码采用 [GPL-3.0-only](https://github.com/NKU100/DouyinSave/blob/main/LICENSE)。第三方组件沿用各自的许可证，详情见[第三方组件声明](https://github.com/NKU100/DouyinSave/blob/main/THIRD_PARTY_NOTICES.md)。
+
+[运行时验证说明](https://github.com/NKU100/DouyinSave/blob/main/docs/runtime-smoke.md)
