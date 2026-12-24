@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "inputs": {
+    "versionCode": 410701,
+    "apkSha256": "aa399e6b27b808a519d6b4fced71fb5ff0365ee162c02eaeadd6d1e38a168169",
+    "runtimeSha256": "ebb22dc901cf3b0f5a63b588eef45a2b50c62b1f6dc85b5d802b5f7c702a3761"
+  },
+  "runId": 51554018636,
+  "runAttempt": 1,
+  "evidence": {
+    "result": "passed",
+    "versionCode": 410701,
+    "nativeBaseline": "no new video",
+    "longPress": {
+      "hookMatched": true,
+      "softwareWindowApplied": true,
+      "entryRestored": true,
+      "entryCounts": {
+        "native baseline": 0,
+        "module save": 1
+      }
+    },
+    "videoSha256": "d0ae395aca4c4ad7a0ff81f98b6df9f81668617d76639bdc2d9f94e722f248c7"
+  }
+}
