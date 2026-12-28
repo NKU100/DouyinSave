@@ -1,10 +1,13 @@
 {
   "schemaVersion": 1,
   "label": "抖音适配",
-  "message": "固定样本回归失败",
-  "color": "red",
+  "message": "41.7.0 · 运行通过",
+  "color": "brightgreen",
   "runNumber": 60,
-  "runAttempt": 1,
+  "runAttempt": 2,
   "runId": 52334934559,
-  "sha": "1587173245ee1f56e8066233171586892ccfa745"
+  "sha": "1587173245ee1f56e8066233171586892ccfa745",
+  "versionName": "41.7.0",
+  "versionCode": 410701,
+  "candidateSha256": "aa399e6b27b808a519d6b4fced71fb5ff0365ee162c02eaeadd6d1e38a168169"
 }
