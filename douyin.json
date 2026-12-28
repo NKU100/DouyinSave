@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "label": "抖音适配",
-  "message": "41.7.0 · 已兼容",
+  "message": "41.7.0 · 运行通过",
   "color": "brightgreen",
-  "runNumber": 52,
+  "runNumber": 59,
   "runAttempt": 1,
-  "runId": 52274669134,
-  "sha": "3b6ad680f14a60d9fee92b5d8c7d48d3b45b4b10",
+  "runId": 52326351065,
+  "sha": "55f93c96e3222539bd0125a30e9cb93bfab91426",
   "versionName": "41.7.0",
   "versionCode": 410701,
   "candidateSha256": "aa399e6b27b808a519d6b4fced71fb5ff0365ee162c02eaeadd6d1e38a168169"
