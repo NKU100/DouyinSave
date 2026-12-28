@@ -39,8 +39,10 @@ jobs:
             --output build/regression/fixtures --cache build/regression-cache
       - name: Enable KVM
         run: sudo chmod 666 /dev/kvm
-      - name: Regress the production binding
+      - name: Regress MediaStore saves and the production binding
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          DOUYINSAVE_CHECK_MEDIA: 'true'
         with:
           api-level: 35
           target: google_apis

@@ -3,6 +3,8 @@ package io.github.nku100.douyinsave;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
@@ -24,6 +26,10 @@ final class VideoSaver {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService worker = Executors.newSingleThreadExecutor();
 
+    interface ConnectionFactory {
+        HttpURLConnection open(String url) throws IOException;
+    }
+
     void save(Context context, SaveAction.Video video) {
         if (video.urls().isEmpty()) {
             toast(context, "此视频没有可保存的播放地址");
@@ -36,7 +42,9 @@ final class VideoSaver {
 
         worker.execute(() -> {
             try {
-                download(context, video);
+                boolean saved = download(context.getContentResolver(), video,
+                        url -> (HttpURLConnection) new URL(url).openConnection());
+                toast(context, saved ? "视频已保存至相册" : "视频保存失败，请重试");
             } finally {
                 active.remove(video.id());
             }
@@ -44,24 +52,22 @@ final class VideoSaver {
         toast(context, "正在保存视频");
     }
 
-    private void download(Context context, SaveAction.Video video) {
+    static boolean download(ContentResolver resolver, SaveAction.Video video, ConnectionFactory connections) {
         String name = "Douyin_" + video.id() + "_" + System.currentTimeMillis() + ".mp4";
         for (String url : video.urls()) {
             try {
-                long bytes = write(context.getContentResolver(), url, name);
+                long bytes = write(resolver, connections.open(url), name);
                 Log.i(TAG, "Saved video " + video.id() + " (" + bytes + " bytes) " + name);
-                toast(context, "视频已保存至相册");
-                return;
+                return true;
             } catch (IOException | RuntimeException error) {
                 // Playback URLs carry signed query parameters. Some network errors include the URL.
                 Log.w(TAG, "Save attempt failed: " + error.getClass().getSimpleName());
             }
         }
-        toast(context, "视频保存失败，请重试");
+        return false;
     }
 
-    private static long write(ContentResolver resolver, String url, String name) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+    private static long write(ContentResolver resolver, HttpURLConnection connection, String name) throws IOException {
         Uri destination = null;
         boolean published = false;
         try {
@@ -96,6 +102,7 @@ final class VideoSaver {
                 bytes = Mp4Transfer.copy(input, output, connection.getContentLengthLong());
             }
 
+            verifyVideo(resolver, destination, bytes);
             values.clear();
             values.put(MediaStore.Video.Media.IS_PENDING, 0);
             if (resolver.update(destination, values, null, null) != 1) {
@@ -111,6 +118,35 @@ final class VideoSaver {
                 } catch (RuntimeException error) {
                     Log.w(TAG, "Could not remove pending MediaStore item", error);
                 }
+            }
+        }
+    }
+
+    private static void verifyVideo(ContentResolver resolver, Uri uri, long bytes) throws IOException {
+        try (var file = resolver.openFileDescriptor(uri, "r")) {
+            if (file == null) {
+                throw new IOException("Could not reopen MediaStore file");
+            }
+            long size = file.getStatSize();
+            if (size >= 0 && size != bytes) {
+                throw new IOException("Incomplete MediaStore file");
+            }
+            var extractor = new MediaExtractor();
+            try {
+                extractor.setDataSource(file.getFileDescriptor());
+                for (int index = 0; index < extractor.getTrackCount(); index++) {
+                    String mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME);
+                    if (mime != null && mime.startsWith("video/")) {
+                        extractor.selectTrack(index);
+                        if (extractor.getSampleSize() > 0) {
+                            return;
+                        }
+                        extractor.unselectTrack(index);
+                    }
+                }
+                throw new IOException("MP4 has no video samples");
+            } finally {
+                extractor.release();
             }
         }
     }

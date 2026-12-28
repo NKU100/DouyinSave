@@ -59,6 +59,14 @@ class NotificationPermissionTest(unittest.TestCase):
                   text="Don’t allow" visible="true" clickable="true" enabled="true"/>
         </hierarchy>''')
         self.assertIs(notification_denial(root), root[1])
+        for node in root:
+            node.set("package", "com.google.android.permissioncontroller")
+        self.assertIs(notification_denial(root), root[1])
+        for node in root:
+            node.set("package", "other.app")
+        self.assertIsNone(notification_denial(root))
+        for node in root:
+            node.set("package", "com.android.permissioncontroller")
         root[0].set("text", "Allow Douyin to take pictures and record video?")
         self.assertIsNone(notification_denial(root))
 
@@ -105,7 +113,8 @@ class LongPressMenuTest(unittest.TestCase):
 
         with (patch.object(Smoke, "video_menu", side_effect=observe_menu) as menu,
               patch("scripts.hosted_smoke.failure_signals", side_effect=[["network_error"], []]),
-              patch("scripts.hosted_smoke.ui_status", return_value={"live_process": True, "exit_reasons": []}),
+              patch("scripts.hosted_smoke.ui_status",
+                    return_value={"live_process": True, "same_detail_process": True, "exit_reasons": []}),
               patch("builtins.print")):
             smoke.video_menu("123", "native")
         self.assertEqual(menu.call_count, 2)
@@ -142,3 +151,115 @@ class CrashEvidenceTest(unittest.TestCase):
             process=com.ss.android.ugc.aweme reason=10 (USER REQUESTED) subreason=21 (FORCE STOP) status=0
         """
         self.assertEqual(app_exit_reasons(exits), ["APP CRASH(NATIVE)", "USER REQUESTED"])
+
+
+class ValidationFailureTest(unittest.TestCase):
+    def test_only_media_tool_rejection_is_a_decode_failure(self):
+        import subprocess
+        from scripts.hosted_smoke import validation_failure
+
+        for tool in ("ffprobe", "ffmpeg"):
+            self.assertTrue(validation_failure("video validation", subprocess.CalledProcessError(1, [tool])))
+            self.assertFalse(validation_failure("video validation", subprocess.CalledProcessError(-9, [tool])))
+            self.assertFalse(validation_failure("video validation", subprocess.TimeoutExpired([tool], 30)))
+        self.assertFalse(validation_failure("video validation", subprocess.CalledProcessError(1, ["adb"])))
+        self.assertFalse(validation_failure("video validation", FileNotFoundError()))
+        self.assertFalse(validation_failure("module save", RuntimeError("Device unavailable")))
+
+    def test_rendered_menu_missing_module_entry_is_a_validation_failure(self):
+        from scripts.hosted_smoke import HostedSmoke, validation_failure
+        from scripts.smoke import Smoke
+
+        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), Mock(), "unused", "123")
+        smoke.open_home = Mock()
+        smoke.shell = Mock(return_value="")
+
+        def observe_menu(*args, **kwargs):
+            smoke.long_press_entries[smoke.stage] = 0
+            raise RuntimeError("Timed out waiting for native save menu")
+
+        with (patch.object(Smoke, "video_menu", side_effect=observe_menu),
+              patch("scripts.hosted_smoke.failure_signals", return_value=[]),
+              patch("scripts.hosted_smoke.ui_status",
+                    return_value={"live_process": True, "same_detail_process": True, "exit_reasons": []}),
+              self.assertRaises(RuntimeError) as result):
+            smoke.video_menu("123", "module")
+        self.assertTrue(validation_failure(smoke.stage, result.exception))
+
+
+class NativeBaselineProcessTest(unittest.TestCase):
+    def test_prior_stop_is_ignored_only_for_same_live_detail_process(self):
+        from scripts.hosted_smoke import HostedSmoke
+        from scripts.smoke import Smoke
+
+        def observe_menu(*args, **kwargs):
+            smoke.long_press_entries[smoke.stage] = 0
+            raise RuntimeError("Timed out waiting for native save menu")
+
+        for same_process, live, reasons, accepted in (
+                (True, True, ["USER REQUESTED"], True),
+                (False, True, ["USER REQUESTED"], False),
+                (False, True, [], False),
+                (True, False, ["USER REQUESTED"], False),
+                (True, True, ["APP CRASH(NATIVE)", "USER REQUESTED"], False)):
+            status = {"live_process": live, "same_detail_process": same_process, "exit_reasons": reasons}
+            with self.subTest(status=status):
+                smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), Mock(), "unused", "123")
+                smoke.open_home = Mock()
+                with (patch.object(Smoke, "video_menu", side_effect=observe_menu),
+                      patch("scripts.hosted_smoke.failure_signals", return_value=[]),
+                      patch("scripts.hosted_smoke.ui_status", return_value=status),
+                      patch("builtins.print")):
+                    if accepted:
+                        smoke.video_menu("123", "native")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "Timed out"):
+                            smoke.video_menu("123", "native")
+
+
+class SaveEvidenceTest(unittest.TestCase):
+    def test_album_lookup_distinguishes_unpublished_files_from_unavailable_provider(self):
+        import subprocess
+        from scripts.smoke import SaveValidationError, Smoke
+
+        name = "Douyin_123_456.mp4"
+        row = f"Row: 0 _display_name={name}, relative_path=Movies/Douyin/, is_pending=0"
+        smoke = Mock()
+        smoke.shell.return_value = row
+        self.assertEqual(Smoke.album_row(smoke, name), row)
+        for result in ("No result found.", row.replace("pending=0", "pending=1"),
+                       row.replace("Movies/Douyin/", "DCIM/"), row.replace(name, name + ".bak")):
+            smoke.shell.return_value = result
+            with self.subTest(result=result), self.assertRaises(SaveValidationError):
+                Smoke.album_row(smoke, name)
+        smoke.shell.return_value = "Error while accessing provider: unavailable"
+        with self.assertRaises(RuntimeError) as error:
+            Smoke.album_row(smoke, name)
+        self.assertIs(type(error.exception), RuntimeError)
+        smoke.shell.side_effect = subprocess.CalledProcessError(1, ["adb"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            Smoke.album_row(smoke, name)
+
+    def test_adb_timeout_is_not_proof_of_a_missing_video(self):
+        import subprocess
+        from scripts.smoke import SaveValidationError, Smoke
+
+        for probe, expected in ((Mock(side_effect=subprocess.TimeoutExpired(["adb"], 10)), RuntimeError),
+                                (Mock(return_value=None), SaveValidationError)):
+            with (self.subTest(expected=expected),
+                  patch("scripts.smoke.time.monotonic", side_effect=[0, 1, 3]),
+                  patch("scripts.smoke.time.sleep"),
+                  self.assertRaises(RuntimeError) as error):
+                Smoke.wait_for(Mock(), probe, 2, "saved video", SaveValidationError)
+            self.assertIs(type(error.exception), expected)
+
+    def test_smoke_requires_both_streams_and_a_finite_duration(self):
+        from scripts.smoke import SaveValidationError, video_duration
+
+        media = {"streams": [{"codec_type": "video"}, {"codec_type": "audio"}], "format": {"duration": "2.5"}}
+        self.assertEqual(video_duration(media), 2.5)
+        for duration in (None, "N/A", "nan", "inf", "-1", "0"):
+            with self.subTest(duration=duration), self.assertRaises(SaveValidationError):
+                video_duration(dict(media, format={"duration": duration}))
+        with self.assertRaises(SaveValidationError):
+            video_duration(dict(media, streams=[{"codec_type": "audio"}]))

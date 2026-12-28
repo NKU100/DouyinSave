@@ -10,14 +10,36 @@ if (( $# == 0 )); then
   exit 2
 fi
 
+run_module_probe() {
+  local expected="$1" output
+  shift
+  output="$(adb shell am instrument -w -r "$@" "$package.test/$package.CompatibilityProbe")"
+  output="${output//$'\r'/}"
+  printf '%s\n' "$output"
+  grep -Fqx "INSTRUMENTATION_RESULT: stream=$expected" <<< "$output"
+  grep -Fqx 'INSTRUMENTATION_CODE: -1' <<< "$output"
+}
+
 adb install -r "$module"
 adb install -r "$probe"
+if [[ "${DOUYINSAVE_CHECK_MEDIA:-}" == true ]]; then
+  run_module_probe DOUYINSAVE_MEDIA_PASSED -e media true
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    printf '相册保存回归通过，已验证截断视频和纯音频换源、全部地址无效时清理记录。\n\n' >> "$GITHUB_STEP_SUMMARY"
+  fi
+fi
 for apk; do
   echo "Checking production binding against $(basename "$apk")"
   adb shell -T "run-as $package sh -c 'mkdir -p files && rm -f files/candidate.apk &&
     cat > files/candidate.apk && chmod 400 files/candidate.apk'" < "$apk"
-  output="$(adb shell am instrument -w -r "$package.test/$package.CompatibilityProbe")"
-  printf '%s\n' "$output"
-  printf '%s\n' "$output" | tr -d '\r' | grep -qx 'INSTRUMENTATION_RESULT: stream=DOUYINSAVE_BINDING_MATCHED'
-  printf '%s\n' "$output" | tr -d '\r' | grep -qx 'INSTRUMENTATION_CODE: -1'
+  run_module_probe DOUYINSAVE_BINDING_MATCHED
 done
+
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  python3 - "$@" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+import sys
+from scripts.regression import coverage_summary
+
+print(coverage_summary(sys.argv[1:]))
+PY
+fi

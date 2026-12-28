@@ -1,7 +1,5 @@
 package io.github.nku100.douyinsave;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -17,13 +15,14 @@ import org.luckypray.dexkit.result.MethodData;
 
 final class SaveActionMatcher {
     private static final String AWEME = DouyinSaveModule.TARGET + ".feed.model.Aweme";
-    private static final String SHARE_PACKAGE = DouyinSaveModule.TARGET + ".sharer.ui.SharePackage";
+    static final String SHARE_PACKAGE = DouyinSaveModule.TARGET + ".sharer.ui.SharePackage";
+    static final String SOURCE_FIELD = "g";
 
-    record Target(Method execute, Field aweme, Field source) {}
+    record Target(String owner, String method, String aweme) {}
 
     private SaveActionMatcher() {}
 
-    static Target resolve(String apkPath, ClassLoader loader) throws ReflectiveOperationException {
+    static Target resolve(String apkPath) throws ReflectiveOperationException {
         try (var dex = DexKitBridge.create(apkPath)) {
             dex.setThreadNum(2);
             var hooks = dex.findMethod(FindMethod.create().matcher(MethodMatcher.create()
@@ -45,10 +44,9 @@ final class SaveActionMatcher {
 
             // The source marker is still a verified field name for the supported builds.
             var sourceFields = readFields(videoPath, "java.lang.String");
-            sourceFields.removeIf(field -> !field.getFieldName().equals("g"));
-            var source = unique(sourceFields, "native save source field");
-            return new Target(candidate.getMethodInstance(loader), aweme.getFieldInstance(loader),
-                    source.getFieldInstance(loader));
+            sourceFields.removeIf(field -> !field.getFieldName().equals(SOURCE_FIELD));
+            unique(sourceFields, "native save source field");
+            return new Target(candidate.getClassName(), candidate.getMethodName(), aweme.getFieldName());
         }
     }
 

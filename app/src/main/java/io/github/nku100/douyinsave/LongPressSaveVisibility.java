@@ -17,22 +17,13 @@ final class LongPressSaveVisibility {
     final Method visibility;
     private final WeakHashMap<Object, Boolean> restored = new WeakHashMap<>();
     private final Field aweme;
-    private final Method type;
-    private final Method video;
-    private final Field ad;
-    private final Method paid;
-    private final Method limited;
+    private final OrdinaryVideo ordinary;
 
     private LongPressSaveVisibility(Method visibility, Field aweme) throws ReflectiveOperationException {
         this.visibility = visibility;
         this.aweme = aweme;
         aweme.setAccessible(true);
-        Class<?> model = aweme.getType();
-        type = model.getMethod("getAwemeType");
-        video = model.getMethod("getVideo");
-        ad = model.getField("isAd");
-        paid = model.getMethod("isPaidSeries");
-        limited = model.getMethod("isLimitedFreeSeries");
+        ordinary = new OrdinaryVideo(aweme.getType());
     }
 
     static LongPressSaveVisibility resolve(ClassLoader loader)
@@ -62,10 +53,7 @@ final class LongPressSaveVisibility {
         if (params == null || !Integer.valueOf(View.GONE).equals(currentVisibility)) {
             return false;
         }
-        Object item = aweme.get(params);
-        if (item == null || !Integer.valueOf(0).equals(type.invoke(item)) || ad.getBoolean(item)
-                || !Boolean.FALSE.equals(paid.invoke(item)) || !Boolean.FALSE.equals(limited.invoke(item))
-                || video.invoke(item) == null) {
+        if (ordinary.read(aweme.get(params)) == null) {
             return false;
         }
         // The panel builder may check visibility twice for the same parameters.

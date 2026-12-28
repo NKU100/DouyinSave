@@ -34,6 +34,7 @@ jobs:
       version_name: ${{ steps.apk.outputs.version_name }}
       url: ${{ steps.apk.outputs.url }}
       sha256: ${{ steps.apk.outputs.sha256 }}
+      metadata: ${{ steps.apk.outputs.metadata }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,10 +58,11 @@ jobs:
           python3 scripts/compatibility.py inspect "${source[@]}" \
             --apk build/compatibility/douyin.apk --report build/compatibility/candidate.json \
             --build-tools "$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          echo "metadata=douyinsave-badge-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Record signed APK metadata for the badge
         uses: actions/upload-artifact@v7
         with:
-          name: douyinsave-badge-${{ github.run_attempt }}
+          name: ${{ steps.apk.outputs.metadata }}
           path: build/compatibility/candidate.json
           if-no-files-found: error
           retention-days: 7
@@ -97,7 +99,7 @@ jobs:
       - uses: actions/download-artifact@v8
         if: inputs.apk_url == '' && !inputs.verify_runtime
         with:
-          name: douyinsave-badge-${{ github.run_attempt }}
+          name: ${{ needs.candidate.outputs.metadata }}
           path: build/compatibility
       - name: Look up registered runtime acceptance
         id: reuse
@@ -130,10 +132,12 @@ jobs:
   register:
     needs: [candidate, acceptance, runtime]
     if: >-
+      !cancelled() && needs.candidate.result == 'success' && needs.acceptance.result == 'success' &&
       github.repository == 'NKU100/DouyinSave' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       github.actor == 'NKU100' && github.triggering_actor == 'NKU100' &&
-      inputs.apk_url == '' && needs.runtime.result == 'success'
+      inputs.apk_url == '' && (needs.runtime.result == 'success' ||
+      (inputs.verify_runtime && needs.runtime.result == 'failure'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -144,33 +148,48 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/download-artifact@v8
         with:
-          name: douyinsave-badge-${{ github.run_attempt }}
+          name: ${{ needs.candidate.outputs.metadata }}
           path: build/compatibility
       - uses: actions/download-artifact@v8
+        continue-on-error: ${{ needs.runtime.result == 'failure' }}
         with:
           name: douyinsave-runtime-status-${{ github.run_attempt }}
           path: build/runtime/evidence
-      - name: Register verified acceptance on main
+      - name: Update runtime acceptance on main
         env:
           FINGERPRINT: ${{ needs.acceptance.outputs.fingerprint }}
           VERSION: ${{ needs.candidate.outputs.version_name }}
+          RUNTIME_RESULT: ${{ needs.runtime.result }}
         run: |
+          report=build/runtime/evidence/status.json
+          if [[ "$RUNTIME_RESULT" == failure ]]; then
+            if [[ ! -f "$report" ]]; then
+              echo '缺少运行报告，保留原验收记录。' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            mode=(--invalidate)
+            action=Invalidate
+            message="抖音 $VERSION 复验未通过，下一轮将重新运行验收。"
+          else
+            mode=(--run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT")
+            action=Record
+            message="抖音 $VERSION 已通过运行时验证，验收记录已登记到 main。"
+          fi
           git fetch --no-tags --depth=1 origin main
           if [[ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]]; then
-            echo '验收通过，但 main 已更新。本次暂缓登记。' >> "$GITHUB_STEP_SUMMARY"
+            echo 'main 已更新，本次未修改验收记录。' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           python3 -m scripts.acceptance --candidate build/compatibility/candidate.json \
-            --fingerprint "$FINGERPRINT" --status build/runtime/evidence/status.json \
-            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+            --fingerprint "$FINGERPRINT" --status "$report" "${mode[@]}"
           git add -- compatibility/versions.json compatibility/regression.json compatibility/acceptance/
           if git diff --cached --quiet; then
-            echo "抖音 $VERSION 的验收记录已存在。" >> "$GITHUB_STEP_SUMMARY"
+            echo "抖音 $VERSION 的验收记录未更改。" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           git -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -m "Record Douyin $VERSION runtime acceptance"
+            commit -m "$action Douyin $VERSION runtime acceptance"
           git push origin HEAD:refs/heads/main
-          printf '抖音 %s 已通过运行时验证，验收记录已登记到 main。\n\n[登记提交](%s/%s/commit/%s)\n' \
-            "$VERSION" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n\n[记录提交](%s/%s/commit/%s)\n' \
+            "$message" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"

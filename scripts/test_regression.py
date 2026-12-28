@@ -37,3 +37,18 @@ class RegressionTest(unittest.TestCase):
                                  return_value={"version_code": 410301, "sha256": "b" * 64}):
                 with self.assertRaisesRegex(ValueError, "pinned identity"):
                     regression.prepare(root / "apks", root)
+
+    def test_summary_separates_matched_and_missing_fixtures(self):
+        versions = [410101, 410301, 410701]
+        paths = ["fixtures/douyin-410301.apk", "fixtures/douyin-410701.apk"]
+        with patch.object(regression.compatibility, "supported_versions", return_value=versions):
+            partial = regression.coverage_summary(paths)
+            complete = regression.coverage_summary([*paths, "fixtures/douyin-410101.apk"])
+        passed, skipped = partial.split("\n\n")
+        self.assertIn("2/3", passed)
+        self.assertIn("410301", passed)
+        self.assertIn("410701", passed)
+        self.assertNotIn("410101", passed)
+        self.assertIn("410101", skipped)
+        self.assertIn("3/3", complete)
+        self.assertNotIn("跳过", complete)

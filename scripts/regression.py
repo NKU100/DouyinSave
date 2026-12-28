@@ -49,6 +49,17 @@ def prepare(output, build_tools, local=None, cache=None):
     return prepared
 
 
+def coverage_summary(paths):
+    names = {Path(path).name for path in paths}
+    versions = compatibility.supported_versions()
+    matched = [str(code) for code in versions if f"douyin-{code}.apk" in names]
+    skipped = [str(code) for code in versions if f"douyin-{code}.apk" not in names]
+    summary = f"静态回归通过 {len(matched)}/{len(versions)} 个固定样本（完整扫描和缓存恢复） {', '.join(matched)}"
+    if skipped:
+        summary += f"\n\n跳过未提供的固定样本 {', '.join(skipped)}"
+    return summary
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)

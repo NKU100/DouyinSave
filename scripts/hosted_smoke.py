@@ -12,7 +12,7 @@ import time
 from types import SimpleNamespace
 from xml.etree import ElementTree
 
-from scripts.smoke import HOST, MANAGER, MODULE, SAVE, Smoke, version_code
+from scripts.smoke import HOST, MANAGER, MODULE, SAVE, SaveValidationError, Smoke, version_code
 
 MODULE_LABEL = "抖音视频保存"
 AGREEMENTS = ("服务协议", "隐私政策", "个人信息保护", "基础服务数据处理规则")
@@ -25,7 +25,7 @@ SHARE_ACTIONS = (SHARE_SAVE, "转发到日常", "分享链接", "复制链接", 
 ACTIONS = (SAVE, "分享", *SHARE_HEADERS, *SHARE_ACTIONS, "清屏播放", "添加至稍后再看",
            "缓存视频", "重试", "加载中", "暂时无法播放", "登录", "不感兴趣", "退出基本功能模式")
 SHARE_DESCRIPTION = re.compile(r"分享(?:[ ：，,0-9.万亿]+)?(?:[ ，,]*按钮)?")
-PERMISSION_CONTROLLER = "com.android.permissioncontroller"
+PERMISSION_CONTROLLERS = {"com.android.permissioncontroller", "com.google.android.permissioncontroller"}
 HOST_ACTIVITY = re.compile(rf"{re.escape(HOST)}/([A-Za-z0-9_.$]+)")
 
 
@@ -43,6 +43,7 @@ class HostedSmoke(Smoke):
         self.share_panel_requested = False
         self.menu_snapshots = []
         self.detail_launches = []
+        self.detail_pid = None
         self.manager = manager
         manager.MODULE = MODULE
         manager.MODULE_LABEL = MODULE_LABEL
@@ -150,6 +151,7 @@ class HostedSmoke(Smoke):
             self.reopen_detail = True
             return False
         if super().detail_ready(aid):
+            self.detail_pid = self.shell("pidof", HOST, timeout=8)
             self.reopen_detail = False
             return True
         if self.reopen_detail and not any(self.find(root, label) for label in CONSENT_BUTTONS):
@@ -166,7 +168,7 @@ class HostedSmoke(Smoke):
                        if node.get("package") == HOST and node_visible(node)]
             self.long_press_entries[self.stage] = len(matches)
             if len(matches) > 1:
-                raise RuntimeError("Long-press menu contains duplicate save entries")
+                raise SaveValidationError("Long-press menu contains duplicate save entries")
             return next(iter(matches), None)
         baseline_entry = self.report.get("saveEntries", {}).get("native")
         if baseline_entry != SHARE_SAVE:
@@ -261,6 +263,7 @@ class HostedSmoke(Smoke):
             self.share_panel_requested = False
             self.share_swipes = 0
             self.long_press_entries.pop(self.stage, None)
+            self.detail_pid = None
             try:
                 super().video_menu(aid, name, restart_app=False)
                 return
@@ -268,10 +271,14 @@ class HostedSmoke(Smoke):
                 if str(error) != "Timed out waiting for native save menu":
                     raise
                 signals = failure_signals(self)
-                if (self.expect_long_press and name == "native" and not signals
+                if (self.expect_long_press and not signals
                         and self.long_press_entries.get(self.stage) == 0):
                     status = ui_status(self)
-                    if status.get("live_process") and not status.get("exit_reasons"):
+                    # Switching the module deliberately force-stops the preceding process.
+                    if (status.get("live_process") and status.get("same_detail_process")
+                            and set(status["exit_reasons"]) <= {"USER REQUESTED"}):
+                        if name == "module":
+                            raise SaveValidationError("Missing save entry in the module long-press menu") from error
                         print("Confirmed that the native long-press menu has no save entry.", flush=True)
                         return
                 if attempt or "network_error" not in signals:
@@ -322,13 +329,13 @@ def share_action_row(root):
 
 
 def notification_denial(root):
-    nodes = [node for node in root.iter("node") if node.get("package") == PERMISSION_CONTROLLER
+    nodes = [node for node in root.iter("node") if node.get("package") in PERMISSION_CONTROLLERS
              and node_visible(node)]
     if not any("notifications" in label.lower() or "通知" in label
                for node in nodes for label in labels_of(node)):
         return None
     buttons = [node for node in nodes
-               if node.get("resource-id") == f"{PERMISSION_CONTROLLER}:id/permission_deny_button"
+               if node.get("resource-id") == "com.android.permissioncontroller:id/permission_deny_button"
                and node.get("clickable") == "true" and node.get("enabled") == "true"]
     return buttons[0] if len(buttons) == 1 else None
 
@@ -370,7 +377,9 @@ def ui_status(smoke):
     try:
         exited = smoke.shell("dumpsys", "activity", "exit-info", HOST, timeout=10)
         status["exit_reasons"] = app_exit_reasons(exited)
-        status["live_process"] = bool(smoke.shell("pidof", HOST, timeout=8))
+        current_pid = smoke.shell("pidof", HOST, timeout=8)
+        status["live_process"] = bool(current_pid)
+        status["same_detail_process"] = bool(current_pid and current_pid == smoke.detail_pid)
     except (OSError, subprocess.SubprocessError):
         status["live_process"] = False
     try:
@@ -391,6 +400,13 @@ def onboarding_action(root, consent_allowed):
         return None
     choices = (*CONSENT_BUTTONS, *BASIC_MODE) if consent_allowed else BASIC_MODE
     return next((label for label in choices if Smoke.find(root, label)), None)
+
+
+def validation_failure(stage, error):
+    if isinstance(error, SaveValidationError):
+        return True
+    return (stage == "video validation" and isinstance(error, subprocess.CalledProcessError)
+            and error.returncode > 0 and error.cmd[0] in {"ffprobe", "ffmpeg"})
 
 
 def failure_signals(smoke):
@@ -481,6 +497,8 @@ def main():
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)
     status = args.output / "status.json"
+    with args.host_apk.open("rb") as apk:
+        apk_sha256 = hashlib.file_digest(apk, "sha256").hexdigest()
     args.adb = "/usr/bin/adb"
     os.environ.update(IMPAD_ADB_BINARY=args.adb, ANDROID_SERIAL=SERIAL)
     probe = Probe(args.output / "framework")
@@ -493,16 +511,18 @@ def main():
         args.output = args.output / "save"
         smoke = HostedSmoke(args, probe, manager, SERIAL, aid)
         smoke.run(args)
-        report = {"result": "passed", "versionCode": int(args.version),
+        report = {"result": "passed", "versionCode": int(args.version), "apkSha256": apk_sha256,
                   "saveEntries": smoke.report["saveEntries"], "nativeBaseline": smoke.report["nativeBaseline"],
                   "duration": smoke.report["duration"]}
         if args.expect_long_press:
             smoke.stage = "long-press hook verification"
             evidence = smoke.long_press_evidence()
-            if not evidence["hookMatched"] or not evidence["softwareWindowApplied"]:
-                raise RuntimeError("The hosted smoke did not observe both required hooks")
+            if not evidence["softwareWindowApplied"]:
+                raise RuntimeError("The hosted software window was not observed")
+            if not evidence["hookMatched"]:
+                raise SaveValidationError("The native long-press hook was not observed")
             if evidence["entryCounts"].get("native baseline") == 0 and not evidence["entryRestored"]:
-                raise RuntimeError("The native long-press visibility hook did not restore the save entry")
+                raise SaveValidationError("The native long-press visibility hook did not restore the save entry")
             with (args.output / "video.mp4").open("rb") as video:
                 report["videoSha256"] = hashlib.file_digest(video, "sha256").hexdigest()
             report.update(longPress=evidence, ui=ui_status(smoke),
@@ -514,7 +534,8 @@ def main():
         if smoke:
             smoke.report.update(stage=stage, error=str(error))
         reason = str(error).replace(aid, "[sample]")
-        status.write_text(json.dumps({"result": "failed", "stage": stage,
+        status.write_text(json.dumps({"result": "failed", "stage": stage, "apkSha256": apk_sha256,
+                                      "validationFailure": validation_failure(stage, error),
                                       "reason": reason[:400], "versionCode": int(args.version),
                                       "signals": failure_signals(smoke) if smoke else [],
                                       "onboardingActions": smoke.report.get("onboardingActionCount", 0) if smoke else 0,
