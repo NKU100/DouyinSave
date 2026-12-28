@@ -79,3 +79,40 @@ class AdapterTest(unittest.TestCase):
             target.write_text(json.dumps(record))
             self.assertTrue(douyin.lookup(self.ctx, payload)['hit'])
             self.assertFalse(douyin.lookup(self.ctx, dict(payload, reuseKey='9'*64))['hit'])
+
+    def test_android_regression_failure_is_not_a_confirmed_hook_failure(self):
+        import subprocess
+        for code,reason in [(21,'MEDIASTORE_REGRESSION_FAILED'),(22,'ANDROID_BINDING_FAILED'),
+                            (1,'ANDROID_PROBE_UNAVAILABLE')]:
+            with self.subTest(code=code), patch('subprocess.run',side_effect=subprocess.CalledProcessError(code,['probe'])):
+                with self.assertRaises(douyin.Fault) as error:
+                    douyin.android_regression(Path('module.apk'),Path('test.apk'),[Path('host.apk')],410701)
+                self.assertEqual((error.exception.kind,error.exception.code),('unavailable',reason))
+
+    def test_probe_requires_success_marker_and_successful_instrumentation(self):
+        import os
+        import subprocess
+        adb = self.root / 'adb'
+        adb.write_text("""#!/bin/sh
+case "$*" in
+  *"am instrument"*)
+    if [ "$MODE" = empty ]; then exit 0; fi
+    case "$*" in
+      *'media true'*) result=DOUYINSAVE_MEDIA_PASSED;;
+      *) result=DOUYINSAVE_BINDING_MATCHED;;
+    esac
+    if [ "$MODE" = media ] && [ "$result" = DOUYINSAVE_MEDIA_PASSED ]; then result=DOUYINSAVE_MEDIA_FAILED; fi
+    if [ "$MODE" = binding ] && [ "$result" = DOUYINSAVE_BINDING_MATCHED ]; then result=DOUYINSAVE_BINDING_FAILED; fi
+    echo "INSTRUMENTATION_RESULT: stream=$result"
+    if [ "$MODE" = cancelled ]; then echo 'INSTRUMENTATION_CODE: 0'; else echo 'INSTRUMENTATION_CODE: -1'; fi;;
+esac
+""")
+        adb.chmod(0o700)
+        host = self.root / 'sample.apk'
+        host.write_bytes(b'apk')
+        for mode,code in [('ok',0),('empty',1),('cancelled',1),('media',21),('binding',22)]:
+            env = dict(os.environ, PATH=str(self.root)+os.pathsep+os.getenv('PATH',''),
+                       DOUYINSAVE_CHECK_MEDIA='true', GITHUB_STEP_SUMMARY='', MODE=mode)
+            proc = subprocess.run(['bash','scripts/probe-binding.sh','module','test',host],env=env,capture_output=True)
+            with self.subTest(mode=mode):
+                self.assertEqual(proc.returncode,code,proc.stderr)

@@ -186,6 +186,16 @@ def restore(ctx, state):
     ctx.samples = files
 
 
+def android_regression(module, test, samples, code):
+    try:
+        subprocess.run(['bash', 'scripts/probe-binding.sh', module, test, *samples],
+                       check=True, timeout=900, env={**os.environ, 'DOUYINSAVE_CHECK_MEDIA': 'true',
+                                                   'DOUYINSAVE_CANDIDATE_CODE': str(code)})
+    except subprocess.CalledProcessError as error:
+        reason = {21: 'MEDIASTORE_REGRESSION_FAILED', 22: 'ANDROID_BINDING_FAILED'}
+        raise Fault('unavailable', reason.get(error.returncode, 'ANDROID_PROBE_UNAVAILABLE')) from None
+
+
 @contextmanager
 def open_device(ctx, environment, state):
     aid = os.environ.pop('RUNTIME_TARGET', '')
@@ -199,10 +209,8 @@ def open_device(ctx, environment, state):
     smoke = ctx.smoke = hosted_smoke.HostedSmoke(args, environment, SERIAL, aid)
     try:
         smoke.verify_device()
-        subprocess.run(['bash', 'scripts/probe-binding.sh', module, ctx.verify(tools['test']),
-                        *ctx.samples.values()], check=True, timeout=900, env={
-                            **os.environ, 'DOUYINSAVE_CHECK_MEDIA':'true',
-                            'DOUYINSAVE_CANDIDATE_CODE':str(state['candidate']['identity']['versionCode'])})
+        android_regression(module, ctx.verify(tools['test']), ctx.samples.values(),
+                           state['candidate']['identity']['versionCode'])
         device.install(ctx, environment, state)
         for name, remote in [('ui', 'ui-hierarchy'), ('network', 'runtime-network')]:
             environment.adb(['push', str(ctx.verify(tools[name])), f'/data/local/tmp/{remote}.jar'], 'push-' + name)

@@ -49,14 +49,23 @@ final class MediaStoreProbe {
             String[] columns = {"_id", "is_pending", "relative_path"};
             try (var rows = resolver.query(files, columns, selection, args, null)) {
                 if (rows == null || rows.getCount() != (expectSaved ? 1 : 0)) {
-                    throw new IOException("Unexpected number of pending or published items");
+                    throw new IOException("Expected " + (expectSaved ? 1 : 0) + " MediaStore items, got "
+                            + (rows == null ? "no cursor" : rows.getCount()));
                 }
                 if (expectSaved) {
                     rows.moveToFirst();
                     var item = ContentUris.withAppendedId(files, rows.getLong(0));
-                    if (rows.getInt(1) != 0 || !"Movies/Douyin/".equals(rows.getString(2))
-                            || !Arrays.equals(second, read(resolver.openInputStream(item)))) {
-                        throw new IOException("The fallback video was not published intact");
+                    if (rows.getInt(1) != 0) {
+                        throw new IOException("Fallback video is still pending after publication");
+                    }
+                    if (!"Movies/Douyin/".equals(rows.getString(2))) {
+                        throw new IOException("Unexpected fallback video directory: " + rows.getString(2));
+                    }
+                    byte[] actual = read(resolver.openInputStream(item));
+                    if (!Arrays.equals(second, actual)) {
+                        throw new IOException("Fallback video content mismatch, expected " + second.length
+                                + " bytes, read " + actual.length + ", matches first response="
+                                + Arrays.equals(first, actual));
                     }
                 }
             }

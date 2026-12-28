@@ -16,6 +16,8 @@ run_module_probe() {
   output="$(adb shell am instrument -w -r "$@" "$package.test/$package.CompatibilityProbe")"
   output="${output//$'\r'/}"
   printf '%s\n' "$output"
+  if grep -Fqx 'INSTRUMENTATION_RESULT: stream=DOUYINSAVE_MEDIA_FAILED' <<< "$output"; then return 21; fi
+  if grep -Fqx 'INSTRUMENTATION_RESULT: stream=DOUYINSAVE_BINDING_FAILED' <<< "$output"; then return 22; fi
   grep -Fqx "INSTRUMENTATION_RESULT: stream=$expected" <<< "$output"
   grep -Fqx 'INSTRUMENTATION_CODE: -1' <<< "$output"
 }
