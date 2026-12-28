@@ -32,6 +32,7 @@ jobs:
     uses: NKU100/LSPosedModuleCI/.github/workflows/compatibility.yml@d7904d053e7dfc08db1e81781ee5b113feadea4b
     with:
       app_id: douyin
+      apk_url: ${{ inputs.apk_url || '' }}
       operation: ${{ github.ref == 'refs/heads/main' && inputs.apk_url == '' && (github.event_name == 'schedule' || inputs.verify_runtime) && 'track' || 'verify' }}
       force_runtime: ${{ inputs.verify_runtime || false }}
       runtime_consent: ${{ vars.DOUYINSAVE_CI_CONSENT == 'true' }}

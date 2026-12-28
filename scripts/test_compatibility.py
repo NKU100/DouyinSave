@@ -12,6 +12,14 @@ class CompatibilityTest(unittest.TestCase):
     tools = Path("/build-tools")
     apk = Path("douyin.apk")
 
+    def test_manual_apk_is_forwarded_only_to_read_only_validation(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml"
+        validation, register = workflow.read_text().split("\n  register:\n", 1)
+        inputs = validation.split("\n    with:\n", 1)[1].split("\n    secrets:\n", 1)[0]
+        self.assertIn("      apk_url: ${{ inputs.apk_url || '' }}", inputs.splitlines())
+        self.assertRegex(inputs, r"operation: .*inputs\.apk_url == '' .*'track' \|\| 'verify'")
+        self.assertIn("inputs.apk_url == ''", register)
+
     def test_discovery_ignores_lite_and_duplicate_links(self):
         lite = self.download.replace("ugc.aweme_", "ugc.aweme.lite_")
         page = " ".join(f'{{"download_url":"{url}"}}' for url in (lite, self.download, self.download))
