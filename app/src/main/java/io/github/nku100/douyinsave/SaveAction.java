@@ -1,8 +1,14 @@
 package io.github.nku100.douyinsave;
 
+import android.content.Context;
+import android.util.Log;
+
+import java.io.File;
+import java.io.IOException;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -10,45 +16,60 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 final class SaveAction {
-    private static final String[] PLAY_FIELDS = {
-            "play_addr", "play_addr_h264", "play_addr_bytevc1"
-    };
-
     final Method execute;
     private final Field awemeField;
     private final Field source;
-    private final Method type;
-    private final Method id;
-    private final Method video;
+    private final OrdinaryVideo ordinary;
     private final Method urlList;
     private final List<Field> addresses;
 
     record Video(String id, List<String> urls) {}
 
-    static SaveAction resolve(String apkPath, ClassLoader loader) throws ReflectiveOperationException {
-        return new SaveAction(loader, SaveActionMatcher.resolve(apkPath, loader));
+    static SaveAction resolve(File apk, File module, File record, ClassLoader loader, Runnable loadDexKit)
+            throws ReflectiveOperationException {
+        BindingCache cache = null;
+        try {
+            cache = new BindingCache(record, apk, module);
+            var match = cache.read();
+            if (match != null) {
+                return new SaveAction(loader, match);
+            }
+        } catch (IOException | ReflectiveOperationException | RuntimeException | LinkageError error) {
+            Log.w(DouyinSaveModule.TAG, "Rechecking unavailable save binding", error);
+        }
+        loadDexKit.run();
+        var target = SaveActionMatcher.resolve(apk.getAbsolutePath());
+        var action = new SaveAction(loader, target);
+        if (cache != null) {
+            try {
+                cache.write(target);
+            } catch (IOException | RuntimeException error) {
+                Log.w(DouyinSaveModule.TAG, "Could not cache save binding", error);
+            }
+        }
+        return action;
     }
 
     private SaveAction(ClassLoader loader, SaveActionMatcher.Target match) throws ReflectiveOperationException {
-        String target = DouyinSaveModule.TARGET;
-        Class<?> aweme = loader.loadClass(target + ".feed.model.Aweme");
-        execute = match.execute();
-        awemeField = match.aweme();
-        source = match.source();
+        Class<?> aweme = loader.loadClass(HostBindings.AWEME);
+        Class<?> owner = loader.loadClass(match.owner());
+        execute = owner.getDeclaredMethod(match.method(), Context.class,
+                loader.loadClass(SaveActionMatcher.SHARE_PACKAGE));
+        awemeField = owner.getDeclaredField(match.aweme());
+        source = owner.getDeclaredField(SaveActionMatcher.SOURCE_FIELD);
         if (awemeField.getType() != aweme || source.getType() != String.class
-                || execute.getReturnType() != void.class) {
+                || execute.getReturnType() != void.class || Modifier.isStatic(execute.getModifiers())
+                || Modifier.isStatic(awemeField.getModifiers()) || Modifier.isStatic(source.getModifiers())) {
             throw new NoSuchMethodException("Unexpected native save action signature");
         }
         awemeField.setAccessible(true);
         source.setAccessible(true);
-        type = aweme.getMethod("getAwemeType");
-        id = aweme.getMethod("getAid");
-        video = aweme.getMethod("getVideo");
-        Class<?> urlModel = loader.loadClass(target + ".feed.model.VideoUrlModel");
-        urlList = urlModel.getMethod("getUrlList");
+        ordinary = new OrdinaryVideo(aweme);
+        Class<?> urlModel = loader.loadClass(HostBindings.VIDEO_URL);
+        urlList = urlModel.getMethod(HostBindings.URL_LIST);
         var fields = new ArrayList<Field>();
-        for (String name : PLAY_FIELDS) {
-            Field field = findSerializedField(video.getReturnType(), name);
+        for (String name : HostBindings.PLAY_FIELDS) {
+            Field field = findSerializedField(ordinary.videoType(), name);
             if (field != null && urlModel.isAssignableFrom(field.getType())) {
                 field.setAccessible(true);
                 fields.add(field);
@@ -65,26 +86,22 @@ final class SaveAction {
         if (!"long_press_download".equals(entry) && !"click_download_icon".equals(entry)) {
             return null;
         }
-        Object aweme = awemeField.get(action);
-        if (aweme == null || !Integer.valueOf(0).equals(type.invoke(aweme))
-                || !(id.invoke(aweme) instanceof String aid) || !aid.matches("[0-9]{1,24}")) {
+        var item = ordinary.read(awemeField.get(action));
+        if (item == null) {
             return null;
         }
         var urls = new LinkedHashSet<String>();
-        Object model = video.invoke(aweme);
-        if (model != null) {
-            for (Field address : addresses) {
-                Object value = address.get(model);
-                if (value != null && urlList.invoke(value) instanceof Iterable<?> candidates) {
-                    for (Object candidate : candidates) {
-                        if (candidate instanceof String url && isHttps(url)) {
-                            urls.add(url);
-                        }
+        for (Field address : addresses) {
+            Object value = address.get(item.video());
+            if (value != null && urlList.invoke(value) instanceof Iterable<?> candidates) {
+                for (Object candidate : candidates) {
+                    if (candidate instanceof String url && isHttps(url)) {
+                        urls.add(url);
                     }
                 }
             }
         }
-        return new Video(aid, Collections.unmodifiableList(new ArrayList<>(urls)));
+        return new Video(item.id(), Collections.unmodifiableList(new ArrayList<>(urls)));
     }
 
     private static boolean isHttps(String url) {
@@ -103,7 +120,7 @@ final class SaveAction {
             for (Field field : current.getDeclaredFields()) {
                 for (Annotation annotation : field.getDeclaredAnnotations()) {
                     Class<?> type = annotation.annotationType();
-                    if ("com.google.gson.annotations.SerializedName".equals(type.getName())
+                    if (HostBindings.SERIALIZED.equals(type.getName())
                             && name.equals(type.getMethod("value").invoke(annotation))) {
                         return field;
                     }

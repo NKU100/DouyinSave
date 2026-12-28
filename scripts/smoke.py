@@ -5,6 +5,7 @@ import argparse
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -20,6 +21,21 @@ MODULE = "io.github.nku100.douyinsave"
 SAVE = "保存至相册"
 MATCH_LOG = "Matched native save action"
 STORAGE = "/sdcard/Movies/Douyin"
+
+
+class SaveValidationError(RuntimeError):
+    """A failed assertion about the module's save behavior."""
+
+
+def video_duration(media):
+    try:
+        streams = {stream["codec_type"] for stream in media["streams"]}
+        duration = float(media["format"]["duration"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise SaveValidationError("Missing or invalid video metadata") from error
+    if not {"video", "audio"} <= streams or not math.isfinite(duration) or duration <= 0:
+        raise SaveValidationError("Saved video does not have playable video and audio streams")
+    return duration
 
 
 @dataclass(frozen=True)
@@ -107,17 +123,20 @@ class Smoke:
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
         self.shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
-    def wait_for(self, find, timeout, description):
+    def wait_for(self, find, timeout, description, timeout_error=RuntimeError):
         end = time.monotonic() + timeout
+        error_type = RuntimeError
         while time.monotonic() < end:
             try:
                 result = find()
                 if result:
                     return result
+                error_type = timeout_error
             except (ElementTree.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                pass
+                # An unavailable device cannot establish that a save failed.
+                error_type = RuntimeError
             time.sleep(0.65)
-        raise RuntimeError(f"Timed out waiting for {description}")
+        raise error_type(f"Timed out waiting for {description}")
 
     def wait_node(self, label, timeout=25):
         def check():
@@ -180,6 +199,21 @@ class Smoke:
 
     def tags(self):
         return self.call("logcat", "-d", "-s", "DouyinSave").decode(errors="replace")
+
+    def album_row(self, name):
+        if not re.fullmatch(r"Douyin_[0-9]{1,24}_[0-9]+\.mp4", name):
+            raise ValueError("Unexpected video filename")
+        row = self.shell(
+            "content query --uri content://media/external/video/media "
+            "--projection _display_name:relative_path:is_pending "
+            f"--where \"_display_name='{name}'\""
+        )
+        if not row.startswith(("Row: ", "No result found")):
+            raise RuntimeError("Could not query the system album")
+        if not re.fullmatch(rf"Row: \d+ _display_name={re.escape(name)}, relative_path=Movies/Douyin/, is_pending=0",
+                            row):
+            raise SaveValidationError("Saved video is not published in the system album")
+        return row
 
     def launch_detail(self, aid):
         self.shell("am", "start", "-a", "android.intent.action.VIEW", "-d",
@@ -270,7 +304,6 @@ class Smoke:
             output = self.call("install", "--no-incremental", "-r", "-d",
                                str(args.host_apk.resolve(strict=True)), timeout=180)
             (self.output / "host-install.log").write_bytes(output)
-        aid = self.fixture.aid
         version = re.search(r"versionCode=(\d+)", self.shell("dumpsys", "package", HOST))
         if not version or version.group(1) != args.version:
             raise RuntimeError(f"Install Douyin versionCode {args.version} on the AVD")
@@ -278,11 +311,16 @@ class Smoke:
         self.install_module(args.module)
         self.wait_for(lambda: self.shell("pm", "path", MODULE).startswith("package:"),
                       10, "module installation")
+        self.module_state(False)
+        before = self.native_baseline()
+        self.module_state(True)
+        self.save_video(before)
+
+    def native_baseline(self):
+        aid = self.fixture.aid
         before = self.files()
         old_logs = set(self.tags().splitlines())
-
         self.stage = "native baseline"
-        self.module_state(False)
         self.video_menu(aid, "native")
         time.sleep(10)
         self.screenshot("native-result")
@@ -292,8 +330,11 @@ class Smoke:
             raise RuntimeError("Module matched during the disabled baseline")
         self.report["nativeBaseline"] = "no new video"
 
+        return before
+
+    def save_video(self, before):
+        aid = self.fixture.aid
         self.stage = "module save"
-        self.module_state(True)
         old_logs = set(self.tags().splitlines())
         self.video_menu(aid, "module")
         expected = re.compile(rf"{STORAGE}/Douyin_{aid}_\d+\.mp4")
@@ -301,7 +342,7 @@ class Smoke:
         def result():
             new = self.files() - before
             if len(new) > 1 or any(not expected.fullmatch(path) for path in new):
-                raise RuntimeError("Save produced unexpected or duplicate MP4 files")
+                raise SaveValidationError("Save produced unexpected or duplicate MP4 files")
             if not new:
                 return None
             path = next(iter(new))
@@ -312,7 +353,7 @@ class Smoke:
                 return path
             return None
 
-        path = self.wait_for(result, 60, "matched Hook and saved MP4")
+        path = self.wait_for(result, 60, "matched Hook and saved MP4", SaveValidationError)
         self.screenshot("module-result")
         self.stage = "video validation"
         local = self.output / "video.mp4"
@@ -321,23 +362,15 @@ class Smoke:
             "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(local)
         ], timeout=30))
         (self.output / "media.json").write_text(json.dumps(media, indent=2))
-        streams = {stream["codec_type"] for stream in media["streams"]}
-        if not {"video", "audio"} <= streams or float(media["format"]["duration"]) <= 0:
-            raise RuntimeError("Saved video does not have playable video and audio streams")
-        row = self.shell(
-            "content query --uri content://media/external/video/media "
-            "--projection _display_name:relative_path:is_pending "
-            f"| grep -F {Path(path).name}"
-        )
+        duration = video_duration(media)
+        row = self.album_row(Path(path).name)
         (self.output / "album.txt").write_text(row + "\n")
-        if "relative_path=Movies/Douyin/" not in row or "is_pending=0" not in row:
-            raise RuntimeError("Saved video is not published in the system album")
         subprocess.run([
             "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(local),
             "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"
         ], check=True, timeout=180)
         self.report.update(result="passed", file=path, bytes=local.stat().st_size,
-                           duration=float(media["format"]["duration"]))
+                           duration=duration)
 
     def finish(self, *, print_report=True):
         if self.safe_device:

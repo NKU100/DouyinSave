@@ -1,0 +1,28 @@
+{
+  "protocol": 1,
+  "appId": "douyin",
+  "packageName": "com.ss.android.ugc.aweme",
+  "signers": [
+    "5182ae3b1b85337bb182cf24882449f84447ded18e296a747a9f6a0a2622512e"
+  ],
+  "module": {
+    "packageName": "io.github.nku100.douyinsave",
+    "label": "抖音视频保存"
+  },
+  "checks": {
+    "allowMissingHistorical": false
+  },
+  "evidence": "summary",
+  "reuse": "scheduled",
+  "records": {
+    "files": [
+      "compatibility/versions.json",
+      "compatibility/regression.json"
+    ],
+    "directories": [
+      "compatibility/acceptance"
+    ],
+    "invalidateOnRecheck": true
+  },
+  "repair": null
+}

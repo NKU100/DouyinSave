@@ -1,18 +1,13 @@
-"""Run the existing Douyin save smoke inside ImPad's hosted ReDroid environment."""
+"""Exercise the Douyin save menu on a disposable ReDroid device."""
 
-import argparse
-import hashlib
-import json
 import os
-from pathlib import Path
 import re
 import subprocess
-import sys
 import time
 from types import SimpleNamespace
 from xml.etree import ElementTree
 
-from scripts.smoke import HOST, MANAGER, MODULE, SAVE, Smoke, version_code
+from scripts.smoke import HOST, MANAGER, MODULE, SAVE, SaveValidationError, Smoke
 
 MODULE_LABEL = "抖音视频保存"
 AGREEMENTS = ("服务协议", "隐私政策", "个人信息保护", "基础服务数据处理规则")
@@ -25,12 +20,12 @@ SHARE_ACTIONS = (SHARE_SAVE, "转发到日常", "分享链接", "复制链接", 
 ACTIONS = (SAVE, "分享", *SHARE_HEADERS, *SHARE_ACTIONS, "清屏播放", "添加至稍后再看",
            "缓存视频", "重试", "加载中", "暂时无法播放", "登录", "不感兴趣", "退出基本功能模式")
 SHARE_DESCRIPTION = re.compile(r"分享(?:[ ：，,0-9.万亿]+)?(?:[ ，,]*按钮)?")
-PERMISSION_CONTROLLER = "com.android.permissioncontroller"
+PERMISSION_CONTROLLERS = {"com.android.permissioncontroller", "com.google.android.permissioncontroller"}
 HOST_ACTIVITY = re.compile(rf"{re.escape(HOST)}/([A-Za-z0-9_.$]+)")
 
 
 class HostedSmoke(Smoke):
-    def __init__(self, args, probe, manager, serial, aid):
+    def __init__(self, args, probe, serial, aid):
         super().__init__(args, SimpleNamespace(serial=serial, aid=aid))
         self.probe = probe
         self.expect_long_press = args.expect_long_press
@@ -43,28 +38,7 @@ class HostedSmoke(Smoke):
         self.share_panel_requested = False
         self.menu_snapshots = []
         self.detail_launches = []
-        self.manager = manager
-        manager.MODULE = MODULE
-        manager.MODULE_LABEL = MODULE_LABEL
-        manager.EVIDENCE = self.output
-
-        def manager_ocr():
-            return subprocess.check_output(
-                ["tesseract", str(self.output / "manager-current.png"), "stdout",
-                 "-l", "eng+chi_sim", "--psm", "11", "tsv"],
-                text=True, stderr=subprocess.DEVNULL, timeout=30
-            )
-
-        manager.manager_ocr = manager_ocr
-        original_target = manager.ocr_target
-
-        def ocr_target(tsv, label):
-            node = original_target(tsv, label)
-            if node is None and label == MODULE_LABEL:
-                return original_target(tsv, " ".join(label))
-            return node
-
-        manager.ocr_target = ocr_target
+        self.detail_pid = None
 
     def verify_device(self):
         if (self.probe.report["status"] != "FRAMEWORK_ENVIRONMENT_READY"
@@ -87,10 +61,7 @@ class HostedSmoke(Smoke):
 
     def module_state(self, enabled):
         if enabled:
-            if self.expect_long_press:
-                self.enable_manager_module()
-            else:
-                self.manager.configure_manager(True)
+            self.enable_manager_module()
 
         def verified():
             state, scope = self.scoped_state()
@@ -98,7 +69,7 @@ class HostedSmoke(Smoke):
 
         if enabled:
             self.wait_for(verified, 20, "verified LSPosed scope")
-        elif self.manager.manager_module_enabled() is not False:
+        elif not verified():
             raise RuntimeError("Fresh hosted device did not start with the module disabled")
         self.report[f"moduleEnabled{'On' if enabled else 'Off'}"] = enabled
 
@@ -125,7 +96,7 @@ class HostedSmoke(Smoke):
             self.click(root, deny)
             self.report["notificationsDenied"] = True
             return True
-        label = onboarding_action(root, os.environ.get("DOUYINSAVE_CI_CONSENT") == "true")
+        label = onboarding_action(root, os.environ.get("RUNTIME_CONSENT") == "true")
         if not label:
             return False
         self.click(root, self.find(root, label)[0])
@@ -150,6 +121,7 @@ class HostedSmoke(Smoke):
             self.reopen_detail = True
             return False
         if super().detail_ready(aid):
+            self.detail_pid = self.shell("pidof", HOST, timeout=8)
             self.reopen_detail = False
             return True
         if self.reopen_detail and not any(self.find(root, label) for label in CONSENT_BUTTONS):
@@ -166,7 +138,7 @@ class HostedSmoke(Smoke):
                        if node.get("package") == HOST and node_visible(node)]
             self.long_press_entries[self.stage] = len(matches)
             if len(matches) > 1:
-                raise RuntimeError("Long-press menu contains duplicate save entries")
+                raise SaveValidationError("Long-press menu contains duplicate save entries")
             return next(iter(matches), None)
         baseline_entry = self.report.get("saveEntries", {}).get("native")
         if baseline_entry != SHARE_SAVE:
@@ -261,6 +233,7 @@ class HostedSmoke(Smoke):
             self.share_panel_requested = False
             self.share_swipes = 0
             self.long_press_entries.pop(self.stage, None)
+            self.detail_pid = None
             try:
                 super().video_menu(aid, name, restart_app=False)
                 return
@@ -268,10 +241,14 @@ class HostedSmoke(Smoke):
                 if str(error) != "Timed out waiting for native save menu":
                     raise
                 signals = failure_signals(self)
-                if (self.expect_long_press and name == "native" and not signals
+                if (self.expect_long_press and not signals
                         and self.long_press_entries.get(self.stage) == 0):
                     status = ui_status(self)
-                    if status.get("live_process") and not status.get("exit_reasons"):
+                    # Switching the module deliberately force-stops the preceding process.
+                    if (status.get("live_process") and status.get("same_detail_process")
+                            and set(status["exit_reasons"]) <= {"USER REQUESTED"}):
+                        if name == "module":
+                            raise SaveValidationError("Missing save entry in the module long-press menu") from error
                         print("Confirmed that the native long-press menu has no save entry.", flush=True)
                         return
                 if attempt or "network_error" not in signals:
@@ -322,13 +299,13 @@ def share_action_row(root):
 
 
 def notification_denial(root):
-    nodes = [node for node in root.iter("node") if node.get("package") == PERMISSION_CONTROLLER
+    nodes = [node for node in root.iter("node") if node.get("package") in PERMISSION_CONTROLLERS
              and node_visible(node)]
     if not any("notifications" in label.lower() or "通知" in label
                for node in nodes for label in labels_of(node)):
         return None
     buttons = [node for node in nodes
-               if node.get("resource-id") == f"{PERMISSION_CONTROLLER}:id/permission_deny_button"
+               if node.get("resource-id") == "com.android.permissioncontroller:id/permission_deny_button"
                and node.get("clickable") == "true" and node.get("enabled") == "true"]
     return buttons[0] if len(buttons) == 1 else None
 
@@ -370,7 +347,9 @@ def ui_status(smoke):
     try:
         exited = smoke.shell("dumpsys", "activity", "exit-info", HOST, timeout=10)
         status["exit_reasons"] = app_exit_reasons(exited)
-        status["live_process"] = bool(smoke.shell("pidof", HOST, timeout=8))
+        current_pid = smoke.shell("pidof", HOST, timeout=8)
+        status["live_process"] = bool(current_pid)
+        status["same_detail_process"] = bool(current_pid and current_pid == smoke.detail_pid)
     except (OSError, subprocess.SubprocessError):
         status["live_process"] = False
     try:
@@ -391,6 +370,13 @@ def onboarding_action(root, consent_allowed):
         return None
     choices = (*CONSENT_BUTTONS, *BASIC_MODE) if consent_allowed else BASIC_MODE
     return next((label for label in choices if Smoke.find(root, label)), None)
+
+
+def validation_failure(stage, error):
+    if isinstance(error, SaveValidationError):
+        return True
+    return (stage == "video validation" and isinstance(error, subprocess.CalledProcessError)
+            and error.returncode > 0 and error.cmd[0] in {"ffprobe", "ffmpeg"})
 
 
 def failure_signals(smoke):
@@ -436,104 +422,3 @@ def network_status(smoke):
     except (OSError, subprocess.SubprocessError):
         pass
     return result
-
-
-def prepare_manager(probe, impad, directory, sdk):
-    manager = directory / "manager.apk"
-    manager.write_bytes(subprocess.check_output(
-        ["7z", "e", "-so", str(probe.output / "assets/lsposed.zip"), "manager.apk"], timeout=60
-    ))
-    probe.adb(["install", "-r", str(manager)], "install-manager", timeout=120)
-    android = sdk / "platforms/android-37.2/android.jar"
-    source = impad / "scripts/ci/UiHierarchy.java"
-    subprocess.run(["javac", "--release", "17", "-cp", str(android), "-d", directory, source],
-                   check=True, timeout=60)
-    ui = directory / "ui-hierarchy.jar"
-    subprocess.run([sdk / "build-tools/37.0.0/d8", "--min-api", "28", "--lib", android,
-                    "--output", ui, directory / "UiHierarchy.class"], check=True, timeout=60)
-    probe.adb(["push", str(ui), "/data/local/tmp/ui-hierarchy.jar"], "install-ui-hierarchy")
-    subprocess.run(["javac", "--release", "17", "-d", directory, "scripts/RuntimeNetworkProbe.java"],
-                   check=True, timeout=60)
-    network = directory / "runtime-network.jar"
-    subprocess.run([sdk / "build-tools/37.0.0/d8", "--min-api", "28", "--lib", android,
-                    "--output", network, directory / "RuntimeNetworkProbe.class"], check=True, timeout=60)
-    probe.adb(["push", str(network), "/data/local/tmp/runtime-network.jar"], "install-network-probe")
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--impad", type=Path, required=True)
-    parser.add_argument("--version", type=version_code, required=True)
-    parser.add_argument("--host-apk", type=Path, required=True)
-    parser.add_argument("--module", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--expect-long-press", action="store_true")
-    args = parser.parse_args()
-    aid = os.environ.get("DOUYINSAVE_SMOKE_AID", "")
-    if not re.fullmatch(r"[0-9]{1,24}", aid):
-        parser.error("DOUYINSAVE_SMOKE_AID must identify an approved public smoke-test video")
-
-    impad = args.impad.resolve(strict=True)
-    sys.path.insert(0, str(impad))
-    from scripts.ci import runtime_smoke as manager
-    from scripts.ci.redroid_environment_probe import Probe, SERIAL
-
-    args.output = args.output.resolve()
-    args.output.mkdir(parents=True, exist_ok=False)
-    status = args.output / "status.json"
-    args.adb = "/usr/bin/adb"
-    os.environ.update(IMPAD_ADB_BINARY=args.adb, ANDROID_SERIAL=SERIAL)
-    probe = Probe(args.output / "framework")
-    smoke = None
-    stage = "framework setup"
-    try:
-        probe.setup()
-        stage = "manager setup"
-        prepare_manager(probe, impad, args.output, Path(os.environ["ANDROID_HOME"]))
-        args.output = args.output / "save"
-        smoke = HostedSmoke(args, probe, manager, SERIAL, aid)
-        smoke.run(args)
-        report = {"result": "passed", "versionCode": int(args.version),
-                  "saveEntries": smoke.report["saveEntries"], "nativeBaseline": smoke.report["nativeBaseline"],
-                  "duration": smoke.report["duration"]}
-        if args.expect_long_press:
-            smoke.stage = "long-press hook verification"
-            evidence = smoke.long_press_evidence()
-            if not evidence["hookMatched"] or not evidence["softwareWindowApplied"]:
-                raise RuntimeError("The hosted smoke did not observe both required hooks")
-            if evidence["entryCounts"].get("native baseline") == 0 and not evidence["entryRestored"]:
-                raise RuntimeError("The native long-press visibility hook did not restore the save entry")
-            with (args.output / "video.mp4").open("rb") as video:
-                report["videoSha256"] = hashlib.file_digest(video, "sha256").hexdigest()
-            report.update(longPress=evidence, ui=ui_status(smoke),
-                          directDetailFallback=bool(smoke.report.get("directDetailFallback")))
-        status.write_text(json.dumps(report) + "\n")
-        print(f"Runtime save and video decoding passed for Douyin {args.version}.")
-    except Exception as error:
-        stage = smoke.stage if smoke else stage + " / " + probe.report["stage"]
-        if smoke:
-            smoke.report.update(stage=stage, error=str(error))
-        reason = str(error).replace(aid, "[sample]")
-        status.write_text(json.dumps({"result": "failed", "stage": stage,
-                                      "reason": reason[:400], "versionCode": int(args.version),
-                                      "signals": failure_signals(smoke) if smoke else [],
-                                      "onboardingActions": smoke.report.get("onboardingActionCount", 0) if smoke else 0,
-                                      "networkRetries": smoke.network_retries if smoke else 0,
-                                      "notificationsDenied": bool(smoke and smoke.report.get("notificationsDenied")),
-                                      "managerControl": smoke.report.get("managerControl") if smoke else None,
-                                      "directDetailFallback": bool(smoke and smoke.report.get("directDetailFallback")),
-                                      "saveEntries": smoke.report.get("saveEntries", {}) if smoke else {},
-                                      "longPress": smoke.long_press_evidence() if smoke and args.expect_long_press else {},
-                                      "network": network_status(smoke) if smoke else {},
-                                      "ui": ui_status(smoke) if smoke else {}}) + "\n")
-        sys.exit(f"Runtime validation failed at {stage}: {reason[:400]}")
-    finally:
-        try:
-            if smoke:
-                smoke.finish(print_report=False)
-        finally:
-            probe.cleanup()
-
-
-if __name__ == "__main__":
-    main()

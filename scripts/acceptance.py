@@ -49,6 +49,36 @@ def reusable(root, candidate, fingerprint):
         return False
 
 
+def confirmed_failure(status, inputs):
+    stage = status.get("stage")
+    if (status.get("result") != "failed" or status.get("validationFailure") is not True
+            or status.get("versionCode") != inputs["versionCode"]
+            or status.get("apkSha256") != inputs["apkSha256"] or status.get("signals") != []
+            or stage not in {"module save", "video validation", "long-press hook verification"}):
+        return False
+    if stage == "module save":
+        network = status.get("network", {})
+        if (not isinstance(network, dict) or network.get("active_default") is not True
+                or network.get("android_error_markers") != []):
+            return False
+        # The API root may return 403 or 404 even when Android can reach it.
+        https = network.get("android_https")
+        if not isinstance(https, dict) or not all(
+                re.fullmatch(r"http_[234][0-9]{2}", str(https.get(host)))
+                for host in ("douyin_web", "douyin_api_host")):
+            return False
+    return True
+
+
+def invalidate(root, candidate, status, fingerprint):
+    inputs = identity(candidate, fingerprint)
+    if not confirmed_failure(status, inputs) or not reusable(root, candidate, fingerprint):
+        return False
+    # Keep the historical version and pinned regression sample for the next full check.
+    record_path(root, inputs).unlink()
+    return True
+
+
 def write_json(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n")
 
@@ -56,6 +86,8 @@ def write_json(path, value):
 def register(root, candidate, status, fingerprint, run_id, run_attempt):
     inputs = identity(candidate, fingerprint)
     version = inputs["versionCode"]
+    if status.get("apkSha256") != inputs["apkSha256"]:
+        raise ValueError("Runtime APK does not match the signed candidate")
     evidence = checked_evidence(status, version)
     url = compatibility.validate_url(candidate["url"])
     official_code = compatibility.official_build_code(url)
@@ -84,11 +116,17 @@ def main():
     parser.add_argument("--candidate", required=True, type=Path)
     parser.add_argument("--fingerprint", required=True)
     parser.add_argument("--status", type=Path)
+    parser.add_argument("--invalidate", action="store_true")
     parser.add_argument("--run-id", type=int)
     parser.add_argument("--run-attempt", type=int)
     args = parser.parse_args()
     candidate = json.loads(args.candidate.read_text())
     root = compatibility.VERSIONS.parent
+    if args.invalidate:
+        if args.status is None:
+            parser.error("Invalidation requires a failed runtime report")
+        invalidate(root, candidate, json.loads(args.status.read_text()), args.fingerprint)
+        return 0
     if args.status is None:
         return 0 if reusable(root, candidate, args.fingerprint) else 3
     if not args.run_id or not args.run_attempt:

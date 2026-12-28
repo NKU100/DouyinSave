@@ -7,3 +7,5 @@ local.properties
 *.keystore
 __pycache__/
 smoke-evidence/
+/.module-ci/
+/work/
