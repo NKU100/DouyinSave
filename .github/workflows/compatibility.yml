@@ -29,7 +29,7 @@ jobs:
       github.triggering_actor == github.repository_owner &&
       (github.ref == 'refs/heads/main' ||
        (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/NKU100/')))
-    uses: NKU100/LSPosedModuleCI/.github/workflows/compatibility.yml@903b2570273ad620cf7ddb72fe3fac727df67e9c
+    uses: NKU100/LSPosedModuleCI/.github/workflows/compatibility.yml@d7904d053e7dfc08db1e81781ee5b113feadea4b
     with:
       app_id: douyin
       operation: ${{ github.ref == 'refs/heads/main' && inputs.apk_url == '' && (github.event_name == 'schedule' || inputs.verify_runtime) && 'track' || 'verify' }}
@@ -49,7 +49,7 @@ jobs:
        (inputs.verify_runtime && needs.compatibility.outputs.verdict == 'rejected'))
     permissions:
       contents: write
-    uses: NKU100/LSPosedModuleCI/.github/workflows/register.yml@903b2570273ad620cf7ddb72fe3fac727df67e9c
+    uses: NKU100/LSPosedModuleCI/.github/workflows/register.yml@d7904d053e7dfc08db1e81781ee5b113feadea4b
     with:
       app_id: douyin
       operation: track
