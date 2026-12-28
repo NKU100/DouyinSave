@@ -66,10 +66,11 @@ def appearance(run, evidence, jobs):
     if run["path"] == BUILD:
         return ("通过", "brightgreen") if conclusion == "success" else ("构建失败", "red")
 
-    candidate = jobs.get("candidate", {})
+    prepare = jobs.get("prepare")
+    candidate = prepare or jobs.get("candidate", {})
     steps = {step["name"]: step["conclusion"] for step in candidate.get("steps", [])}
     runtime = jobs.get("smoke", {}).get("conclusion")
-    regression = jobs.get("static", {}).get("conclusion")
+    regression = (prepare or jobs.get("static", {})).get("conclusion")
     if steps.get("Find and verify the Douyin APK") == "failure":
         return "APK 获取或校验失败", "red"
     if runtime == "failure":
@@ -82,11 +83,13 @@ def appearance(run, evidence, jobs):
         return "缺少验证记录", "lightgrey"
     if conclusion == "failure":
         return "检查失败", "red"
+    if prepare and jobs.get("result", {}).get("conclusion") != "success":
+        return "验收判定未完成", "lightgrey"
     if regression != "success":
         return "固定样本回归未完成", "lightgrey"
     if runtime == "success":
         return "运行通过", "brightgreen"
-    acceptance = jobs.get("acceptance", {})
+    acceptance = prepare or jobs.get("acceptance", {})
     if (runtime in {None, "skipped"} and acceptance.get("conclusion") == "success"
             and evidence["verified"] == "true"
             and any(step["name"] == "Confirm reusable runtime acceptance"

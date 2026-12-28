@@ -84,7 +84,7 @@ class NativeShareMenuTest(unittest.TestCase):
                       visible="true" clickable="true" enabled="true" bounds="[709,948][720,1118]"/>
             </node>
         </hierarchy>''')
-        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=False), Mock(), Mock(), "unused", "123")
+        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=False), Mock(), "unused", "123")
         smoke.shell = Mock()
         self.assertIsNone(smoke.save_menu_entry(root))
         smoke.reveal_save_menu(root, 720, 1280, "316", "716")
@@ -103,7 +103,7 @@ class LongPressMenuTest(unittest.TestCase):
         from scripts.hosted_smoke import HostedSmoke
         from scripts.smoke import Smoke
 
-        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), Mock(), "unused", "123")
+        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), "unused", "123")
         smoke.open_home = Mock()
 
         def observe_menu(*args, **kwargs):
@@ -128,7 +128,7 @@ class LongPressMenuTest(unittest.TestCase):
             <node package="com.ss.android.ugc.aweme" text="保存至相册" visible="false"/>
             <node package="com.ss.android.ugc.aweme" text="保存本地"/>
         </hierarchy>''')
-        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), Mock(), "unused", "123")
+        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), "unused", "123")
         smoke.stage = "native baseline"
         self.assertIsNone(smoke.save_menu_entry(root))
         self.assertEqual(smoke.long_press_entries, {"native baseline": 0})
@@ -170,7 +170,7 @@ class ValidationFailureTest(unittest.TestCase):
         from scripts.hosted_smoke import HostedSmoke, validation_failure
         from scripts.smoke import Smoke
 
-        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), Mock(), "unused", "123")
+        smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), "unused", "123")
         smoke.open_home = Mock()
         smoke.shell = Mock(return_value="")
 
@@ -204,7 +204,7 @@ class NativeBaselineProcessTest(unittest.TestCase):
                 (True, True, ["APP CRASH(NATIVE)", "USER REQUESTED"], False)):
             status = {"live_process": live, "same_detail_process": same_process, "exit_reasons": reasons}
             with self.subTest(status=status):
-                smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), Mock(), "unused", "123")
+                smoke = HostedSmoke(Mock(output=Mock(), expect_long_press=True), Mock(), "unused", "123")
                 smoke.open_home = Mock()
                 with (patch.object(Smoke, "video_menu", side_effect=observe_menu),
                       patch("scripts.hosted_smoke.failure_signals", return_value=[]),

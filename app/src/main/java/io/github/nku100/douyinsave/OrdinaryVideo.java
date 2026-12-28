@@ -16,12 +16,12 @@ final class OrdinaryVideo {
     record Item(String id, Object video) {}
 
     OrdinaryVideo(Class<?> model) throws ReflectiveOperationException {
-        type = model.getMethod("getAwemeType");
-        id = model.getMethod("getAid");
-        video = model.getMethod("getVideo");
-        ad = model.getField("isAd");
-        paid = model.getMethod("isPaidSeries");
-        limited = model.getMethod("isLimitedFreeSeries");
+        type = model.getMethod(HostBindings.TYPE);
+        id = model.getMethod(HostBindings.ID);
+        video = model.getMethod(HostBindings.VIDEO);
+        ad = model.getField(HostBindings.AD);
+        paid = model.getMethod(HostBindings.PAID);
+        limited = model.getMethod(HostBindings.LIMITED);
     }
 
     Class<?> videoType() {

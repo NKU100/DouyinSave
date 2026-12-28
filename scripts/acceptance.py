@@ -49,8 +49,7 @@ def reusable(root, candidate, fingerprint):
         return False
 
 
-def invalidate(root, candidate, status, fingerprint):
-    inputs = identity(candidate, fingerprint)
+def confirmed_failure(status, inputs):
     stage = status.get("stage")
     if (status.get("result") != "failed" or status.get("validationFailure") is not True
             or status.get("versionCode") != inputs["versionCode"]
@@ -68,7 +67,12 @@ def invalidate(root, candidate, status, fingerprint):
                 re.fullmatch(r"http_[234][0-9]{2}", str(https.get(host)))
                 for host in ("douyin_web", "douyin_api_host")):
             return False
-    if not reusable(root, candidate, fingerprint):
+    return True
+
+
+def invalidate(root, candidate, status, fingerprint):
+    inputs = identity(candidate, fingerprint)
+    if not confirmed_failure(status, inputs) or not reusable(root, candidate, fingerprint):
         return False
     # Keep the historical version and pinned regression sample for the next full check.
     record_path(root, inputs).unlink()

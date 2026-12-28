@@ -16,10 +16,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 final class SaveAction {
-    private static final String[] PLAY_FIELDS = {
-            "play_addr", "play_addr_h264", "play_addr_bytevc1"
-    };
-
     final Method execute;
     private final Field awemeField;
     private final Field source;
@@ -55,8 +51,7 @@ final class SaveAction {
     }
 
     private SaveAction(ClassLoader loader, SaveActionMatcher.Target match) throws ReflectiveOperationException {
-        String target = DouyinSaveModule.TARGET;
-        Class<?> aweme = loader.loadClass(target + ".feed.model.Aweme");
+        Class<?> aweme = loader.loadClass(HostBindings.AWEME);
         Class<?> owner = loader.loadClass(match.owner());
         execute = owner.getDeclaredMethod(match.method(), Context.class,
                 loader.loadClass(SaveActionMatcher.SHARE_PACKAGE));
@@ -70,10 +65,10 @@ final class SaveAction {
         awemeField.setAccessible(true);
         source.setAccessible(true);
         ordinary = new OrdinaryVideo(aweme);
-        Class<?> urlModel = loader.loadClass(target + ".feed.model.VideoUrlModel");
-        urlList = urlModel.getMethod("getUrlList");
+        Class<?> urlModel = loader.loadClass(HostBindings.VIDEO_URL);
+        urlList = urlModel.getMethod(HostBindings.URL_LIST);
         var fields = new ArrayList<Field>();
-        for (String name : PLAY_FIELDS) {
+        for (String name : HostBindings.PLAY_FIELDS) {
             Field field = findSerializedField(ordinary.videoType(), name);
             if (field != null && urlModel.isAssignableFrom(field.getType())) {
                 field.setAccessible(true);
@@ -125,7 +120,7 @@ final class SaveAction {
             for (Field field : current.getDeclaredFields()) {
                 for (Annotation annotation : field.getDeclaredAnnotations()) {
                     Class<?> type = annotation.annotationType();
-                    if ("com.google.gson.annotations.SerializedName".equals(type.getName())
+                    if (HostBindings.SERIALIZED.equals(type.getName())
                             && name.equals(type.getMethod("value").invoke(annotation))) {
                         return field;
                     }

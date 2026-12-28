@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       verify_runtime:
-        description: Recheck the exact APK on the hosted runtime, including previously verified versions
+        description: Recheck the official APK and update its exact acceptance record on main
         type: boolean
         default: false
       apk_url:
@@ -16,180 +16,42 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: douyinsave-compatibility
+  group: douyinsave-compatibility-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  BUILD_TOOLS_VERSION: '37.0.0'
-
 jobs:
-  candidate:
-    if: github.repository == 'NKU100/DouyinSave' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    outputs:
-      version: ${{ steps.apk.outputs.version_code }}
-      version_name: ${{ steps.apk.outputs.version_name }}
-      url: ${{ steps.apk.outputs.url }}
-      sha256: ${{ steps.apk.outputs.sha256 }}
-      metadata: ${{ steps.apk.outputs.metadata }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: android-actions/setup-android@v4
-      - run: sdkmanager "build-tools;$BUILD_TOOLS_VERSION"
-      - name: Find and verify the Douyin APK
-        id: apk
-        env:
-          APK_URL: ${{ inputs.apk_url }}
-        run: |
-          mkdir -p build/compatibility
-          source=(--download)
-          if [[ -n "$APK_URL" ]]; then
-            source=(--url "$APK_URL")
-          fi
-          python3 scripts/compatibility.py inspect "${source[@]}" \
-            --apk build/compatibility/douyin.apk --report build/compatibility/candidate.json \
-            --build-tools "$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
-          echo "metadata=douyinsave-badge-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - name: Record signed APK metadata for the badge
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ steps.apk.outputs.metadata }}
-          path: build/compatibility/candidate.json
-          if-no-files-found: error
-          retention-days: 7
-
-  build:
-    needs: candidate
-    uses: ./.github/workflows/build.yml
-    with:
-      hosted_software_drawing: true
-
-  acceptance:
-    needs: [candidate, build]
+  compatibility:
     if: >-
-      github.event_name == 'schedule' ||
-      (github.actor == 'NKU100' && github.triggering_actor == 'NKU100')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      fingerprint: ${{ steps.identity.outputs.fingerprint }}
-      reused: ${{ steps.reuse.outputs.reused }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Identify the exact runtime inputs
-        id: identity
-        env:
-          CONSENT: ${{ vars.DOUYINSAVE_CI_CONSENT }}
-          RUNTIME_SHA256: ${{ hashFiles('app/src/**', 'app/build.gradle.kts', '*.gradle.kts', 'gradle/**', 'gradle.properties', 'gradlew', 'scripts/compatibility.py', 'scripts/hosted_smoke.py', 'scripts/smoke.py', 'scripts/RuntimeNetworkProbe.java', '.github/workflows/build.yml', '.github/workflows/runtime-validation.yml') }}
-        run: |
-          [[ "$RUNTIME_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          fingerprint=$(printf '%s\n' "$RUNTIME_SHA256" "$([[ "$CONSENT" == true ]] && echo consent || echo basic)" | sha256sum)
-          echo "fingerprint=${fingerprint%% *}" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v8
-        if: inputs.apk_url == '' && !inputs.verify_runtime
-        with:
-          name: ${{ needs.candidate.outputs.metadata }}
-          path: build/compatibility
-      - name: Look up registered runtime acceptance
-        id: reuse
-        if: inputs.apk_url == '' && !inputs.verify_runtime
-        env:
-          FINGERPRINT: ${{ steps.identity.outputs.fingerprint }}
-        run: |
-          result=0
-          python3 -m scripts.acceptance --candidate build/compatibility/candidate.json --fingerprint "$FINGERPRINT" || result=$?
-          if [[ "$result" == 0 ]]; then
-            echo 'reused=true' >> "$GITHUB_OUTPUT"
-          elif [[ "$result" != 3 ]]; then
-            exit "$result"
-          fi
-      - name: Confirm reusable runtime acceptance
-        if: steps.reuse.outputs.reused == 'true'
-        run: echo '已复用同一 APK 的运行时验收记录，静态回归通过。' >> "$GITHUB_STEP_SUMMARY"
-
-  runtime:
-    needs: [candidate, acceptance]
-    if: needs.acceptance.outputs.reused != 'true'
-    uses: ./.github/workflows/runtime-validation.yml
+      github.repository == 'NKU100/DouyinSave' && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (github.ref == 'refs/heads/main' ||
+       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/NKU100/')))
+    uses: NKU100/LSPosedModuleCI/.github/workflows/compatibility.yml@ba6abf1dd52cfb49f067b703b27327f8c28d627c
     with:
-      version_code: ${{ needs.candidate.outputs.version }}
-      apk_url: ${{ needs.candidate.outputs.url }}
-      apk_sha256: ${{ needs.candidate.outputs.sha256 }}
+      app_id: douyin
+      operation: ${{ github.ref == 'refs/heads/main' && inputs.apk_url == '' && (github.event_name == 'schedule' || inputs.verify_runtime) && 'track' || 'verify' }}
+      force_runtime: ${{ inputs.verify_runtime || false }}
+      runtime_consent: ${{ vars.DOUYINSAVE_CI_CONSENT == 'true' }}
+      regression_cache_prefix: douyinsave-regression-v1-
     secrets:
-      DOUYINSAVE_SMOKE_AID: ${{ secrets.DOUYINSAVE_SMOKE_AID }}
+      RUNTIME_TARGET: ${{ secrets.DOUYINSAVE_SMOKE_AID }}
 
   register:
-    needs: [candidate, acceptance, runtime]
+    needs: compatibility
     if: >-
-      !cancelled() && needs.candidate.result == 'success' && needs.acceptance.result == 'success' &&
-      github.repository == 'NKU100/DouyinSave' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      github.actor == 'NKU100' && github.triggering_actor == 'NKU100' &&
-      inputs.apk_url == '' && (needs.runtime.result == 'success' ||
-      (inputs.verify_runtime && needs.runtime.result == 'failure'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+      !cancelled() && github.ref == 'refs/heads/main' && inputs.apk_url == '' &&
+      (github.event_name == 'schedule' || inputs.verify_runtime) &&
+      needs.compatibility.outputs.proposal_sha != '' &&
+      (needs.compatibility.result == 'success' ||
+       (inputs.verify_runtime && needs.compatibility.outputs.verdict == 'rejected'))
     permissions:
       contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.candidate.outputs.metadata }}
-          path: build/compatibility
-      - uses: actions/download-artifact@v8
-        continue-on-error: ${{ needs.runtime.result == 'failure' }}
-        with:
-          name: douyinsave-runtime-status-${{ github.run_attempt }}
-          path: build/runtime/evidence
-      - name: Update runtime acceptance on main
-        env:
-          FINGERPRINT: ${{ needs.acceptance.outputs.fingerprint }}
-          VERSION: ${{ needs.candidate.outputs.version_name }}
-          RUNTIME_RESULT: ${{ needs.runtime.result }}
-        run: |
-          report=build/runtime/evidence/status.json
-          if [[ "$RUNTIME_RESULT" == failure ]]; then
-            if [[ ! -f "$report" ]]; then
-              echo '缺少运行报告，保留原验收记录。' >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            mode=(--invalidate)
-            action=Invalidate
-            message="抖音 $VERSION 复验未通过，下一轮将重新运行验收。"
-          else
-            mode=(--run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT")
-            action=Record
-            message="抖音 $VERSION 已通过运行时验证，验收记录已登记到 main。"
-          fi
-          git fetch --no-tags --depth=1 origin main
-          if [[ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]]; then
-            echo 'main 已更新，本次未修改验收记录。' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          python3 -m scripts.acceptance --candidate build/compatibility/candidate.json \
-            --fingerprint "$FINGERPRINT" --status "$report" "${mode[@]}"
-          git add -- compatibility/versions.json compatibility/regression.json compatibility/acceptance/
-          if git diff --cached --quiet; then
-            echo "抖音 $VERSION 的验收记录未更改。" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          git -c user.name='github-actions[bot]' \
-            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -m "$action Douyin $VERSION runtime acceptance"
-          git push origin HEAD:refs/heads/main
-          printf '%s\n\n[记录提交](%s/%s/commit/%s)\n' \
-            "$message" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+    uses: NKU100/LSPosedModuleCI/.github/workflows/register.yml@ba6abf1dd52cfb49f067b703b27327f8c28d627c
+    with:
+      app_id: douyin
+      operation: track
+      force_runtime: ${{ inputs.verify_runtime || false }}
+      proposal_sha: ${{ needs.compatibility.outputs.proposal_sha }}

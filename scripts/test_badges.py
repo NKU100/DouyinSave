@@ -24,6 +24,22 @@ class BadgeTest(unittest.TestCase):
             "smoke": {"conclusion": "skipped"},
         }
 
+    def test_shared_checker_requires_independent_judgment_for_green(self):
+        jobs = {"prepare": {"conclusion": "success", "steps": []}, "result": {"conclusion": "success"},
+                "smoke": {"conclusion": "success"}}
+        self.assertEqual(badges.appearance(self.run, self.report, jobs), ("运行通过", "brightgreen"))
+        jobs["result"]["conclusion"] = "skipped"
+        self.assertNotEqual(badges.appearance(self.run, self.report, jobs)[1], "brightgreen")
+
+    def test_shared_reuse_is_not_a_fresh_pass(self):
+        self.report.update(verified="true", newer="false")
+        confirmed = {"name":"Confirm reusable runtime acceptance", "conclusion":"success"}
+        jobs = {"prepare": {"conclusion":"success", "steps":[confirmed]},
+                "result": {"conclusion":"success"}, "smoke":{"conclusion":"skipped"}}
+        self.assertEqual(badges.appearance(self.run, self.report, jobs), ("已兼容", "brightgreen"))
+        confirmed["conclusion"] = "skipped"
+        self.assertNotEqual(badges.appearance(self.run, self.report, jobs)[1], "brightgreen")
+
     def test_pending_and_static_only_are_not_green(self):
         pending = badges.badge_record(self.run, self.report, self.jobs)
         self.assertEqual((pending["message"], pending["color"]), ("42.1.0 · 待运行验证", "yellow"))

@@ -37,9 +37,12 @@ done
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   python3 - "$@" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+import os
 import sys
 from scripts.regression import coverage_summary
 
-print(coverage_summary(sys.argv[1:]))
+code = os.environ.get("DOUYINSAVE_CANDIDATE_CODE")
+paths = [f"douyin-{code}.apk" if code and path.endswith("/douyin.apk") else path for path in sys.argv[1:]]
+print(coverage_summary(paths))
 PY
 fi

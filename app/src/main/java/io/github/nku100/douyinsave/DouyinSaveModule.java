@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import io.github.libxposed.api.XposedModule;
 
 public final class DouyinSaveModule extends XposedModule {
-    static final String TARGET = "com.ss.android.ugc.aweme";
+    static final String TARGET = HostBindings.PACKAGE;
     static final String TAG = "DouyinSave";
 
     private boolean attempted;

@@ -14,8 +14,7 @@ import org.luckypray.dexkit.result.FieldData;
 import org.luckypray.dexkit.result.MethodData;
 
 final class SaveActionMatcher {
-    private static final String AWEME = DouyinSaveModule.TARGET + ".feed.model.Aweme";
-    static final String SHARE_PACKAGE = DouyinSaveModule.TARGET + ".sharer.ui.SharePackage";
+    static final String SHARE_PACKAGE = HostBindings.PACKAGE + ".sharer.ui.SharePackage";
     static final String SOURCE_FIELD = "g";
 
     record Target(String owner, String method, String aweme) {}
@@ -40,7 +39,7 @@ final class SaveActionMatcher {
                     .returnType("void", StringMatchType.Equals)
                     .usingStrings(Collections.singletonList("DownloadAction#downloadVideo"), StringMatchType.Equals)));
             var videoPath = unique(videoPaths, "native video download path");
-            FieldData aweme = unique(readFields(candidate, AWEME), "native save Aweme field");
+            FieldData aweme = unique(readFields(candidate, HostBindings.AWEME), "native save Aweme field");
 
             // The source marker is still a verified field name for the supported builds.
             var sourceFields = readFields(videoPath, "java.lang.String");

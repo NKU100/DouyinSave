@@ -10,10 +10,6 @@ import java.util.WeakHashMap;
 import java.util.stream.Collectors;
 
 final class LongPressSaveVisibility {
-    private static final String PANEL = DouyinSaveModule.TARGET + ".feed.long_press_panel.";
-    private static final String MODULES = PANEL + "modules.business.homepage.";
-    private static final String SAVE_MODULE = MODULES + "LPPSaveVideoModule";
-
     final Method visibility;
     private final WeakHashMap<Object, Boolean> restored = new WeakHashMap<>();
     private final Field aweme;
@@ -28,8 +24,8 @@ final class LongPressSaveVisibility {
 
     static LongPressSaveVisibility resolve(ClassLoader loader)
             throws ReflectiveOperationException {
-        Class<?> module = Class.forName(SAVE_MODULE, false, loader);
-        Class<?> params = Class.forName(PANEL + "model.LongPressPanelParams", false, loader);
+        Class<?> module = Class.forName(HostBindings.SAVE_MODULE, false, loader);
+        Class<?> params = Class.forName(HostBindings.PANEL_PARAMS, false, loader);
         var candidates = Arrays.stream(module.getDeclaredMethods())
                 .filter(method -> !Modifier.isStatic(method.getModifiers()))
                 .filter(method -> method.getReturnType() == int.class)
@@ -40,7 +36,7 @@ final class LongPressSaveVisibility {
         }
         var owners = Arrays.stream(params.getDeclaredFields())
                 .filter(field -> !Modifier.isStatic(field.getModifiers()))
-                .filter(field -> field.getType().getName().equals(DouyinSaveModule.TARGET + ".feed.model.Aweme"))
+                .filter(field -> field.getType().getName().equals(HostBindings.AWEME))
                 .collect(Collectors.toList());
         if (owners.size() != 1) {
             throw new NoSuchFieldException("Ambiguous long-press video");

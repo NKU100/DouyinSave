@@ -304,7 +304,6 @@ class Smoke:
             output = self.call("install", "--no-incremental", "-r", "-d",
                                str(args.host_apk.resolve(strict=True)), timeout=180)
             (self.output / "host-install.log").write_bytes(output)
-        aid = self.fixture.aid
         version = re.search(r"versionCode=(\d+)", self.shell("dumpsys", "package", HOST))
         if not version or version.group(1) != args.version:
             raise RuntimeError(f"Install Douyin versionCode {args.version} on the AVD")
@@ -312,11 +311,16 @@ class Smoke:
         self.install_module(args.module)
         self.wait_for(lambda: self.shell("pm", "path", MODULE).startswith("package:"),
                       10, "module installation")
+        self.module_state(False)
+        before = self.native_baseline()
+        self.module_state(True)
+        self.save_video(before)
+
+    def native_baseline(self):
+        aid = self.fixture.aid
         before = self.files()
         old_logs = set(self.tags().splitlines())
-
         self.stage = "native baseline"
-        self.module_state(False)
         self.video_menu(aid, "native")
         time.sleep(10)
         self.screenshot("native-result")
@@ -326,8 +330,11 @@ class Smoke:
             raise RuntimeError("Module matched during the disabled baseline")
         self.report["nativeBaseline"] = "no new video"
 
+        return before
+
+    def save_video(self, before):
+        aid = self.fixture.aid
         self.stage = "module save"
-        self.module_state(True)
         old_logs = set(self.tags().splitlines())
         self.video_menu(aid, "module")
         expected = re.compile(rf"{STORAGE}/Douyin_{aid}_\d+\.mp4")
